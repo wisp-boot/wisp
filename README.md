@@ -82,7 +82,8 @@ bytes and therefore of whatever measures them:
 ```
 key        = passphrase   # none | passphrase | credential | <provider name>
 luks.uuid  = ...          # from /etc/crypttab when absent
-luks.name  = dm_crypt-0   # device-mapper name of the opened container
+luks.name  = dm_crypt-0   # device-mapper name of the opened container; from the running
+                          # system or /etc/crypttab when absent, default root
 root       = /dev/mapper/ubuntu--vg-ubuntu--lv
 ```
 
@@ -173,6 +174,8 @@ internal/kmod/     .modinfo reader and module decompression (zstd, xz, gzip) in 
 internal/modtab/   the module table modules.wisp: what the init knows about the modules
 internal/initrd/   manifest, deterministic cpio, module resolution, build
 internal/luks/     LUKS2 volume-key recovery and device-mapper ioctls
+internal/luksmeta/ LUKS2 header JSON into the LUKS table (builder only)
+internal/lukstab/  the LUKS table luks.tab: what the init knows about the container
 tools/             mkkeymaps.sh: precompiles the console keymaps at package build
 vectors/           language-neutral test vectors (cpio, module resolution, LUKS2)
 debian/            the package
