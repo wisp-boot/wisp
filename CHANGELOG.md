@@ -12,6 +12,15 @@
   its behalf. A module asked for by name is still a demand, and the build refuses as before. A tree
   without such a module resolves to the same bytes as before; the module vector gained
   `kernel/fs/orphan.ko`, which must appear in none of the expected files.
+- `make matrix`: the default selection resolved and built against the kernel packages of Ubuntu
+  22.04 and 24.04, the newest of every series and flavour (generic, oem), fetched through a
+  private apt root and unpacked without installing; each tree once as linux-modules alone leaves
+  it and once with linux-modules-extra. A tree passes when nothing the selection names is missing,
+  the modules for the way to an encrypted root are in the archive or built in, the kernel can
+  decompress its modules and a zstd initramfs, and two builds are the same bytes. On 2026-12-16:
+  18 kernels from 5.15 to 7.0, 27 trees, none failed; the nine generic trees without
+  linux-modules-extra are the ones that stopped the build before the change above. The test
+  (`TestMatrix` in cmd/wisp) is opt-in, so `make test` and the package build stay offline.
 
 ## 0.3.0 (2026-09-18)
 

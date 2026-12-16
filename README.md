@@ -139,6 +139,7 @@ and has ended before the container is opened. The protocol is in `wisp.conf(5)`.
 ```
 make            # build/wisp-init and build/wisp
 make test       # unit tests; the root-only tests are opt-in: WISP_DM_TEST=1, WISP_LVM_TEST=1
+make matrix     # the default module selection against Ubuntu's kernel packages (needs network)
 make deb        # the Debian package in a container (podman), with SHA256SUMS
 ```
 
@@ -162,6 +163,18 @@ in a virtual machine. The last point is the guard against upstream changes in mo
 packaging (a new compression format, a new `.modinfo` field) and belongs in continuous
 integration against every new kernel package.
 
+`make matrix` is the part of that guard that needs no machine to boot. For every kernel series
+and flavour (generic, oem) that Ubuntu 22.04 and 24.04 publish, `tools/matrix.sh` fetches the
+newest linux-modules package through a private apt root (the indexes are checked against the
+Ubuntu archive keyring; the system's apt is not touched and no root is needed), unpacks it and
+runs the default selection against the tree: once as the package alone leaves it, and once with
+linux-modules-extra on top where the kernel has one. A tree passes when the selection resolves
+with nothing missing, the modules for the way to an encrypted root on common hardware are in the
+archive or built in, the kernel decompresses its own modules and unpacks a zstd initramfs, and
+two builds give the same bytes. The script reads the archive as it is on the day, so a kernel
+published tomorrow is covered tomorrow. It does not boot anything: the hooks, the boot loader and
+the init on real hardware remain for the virtual machine.
+
 ## Supported layouts
 
 Ubuntu's standard encrypted installation (LUKS2 with a linear logical volume holding ext4), LUKS2
@@ -183,7 +196,7 @@ internal/initrd/   manifest, deterministic cpio, module resolution, build
 internal/luks/     LUKS2 volume-key recovery and device-mapper ioctls
 internal/luksmeta/ LUKS2 header JSON into the LUKS table (builder only)
 internal/lukstab/  the LUKS table luks.tab: what the init knows about the container
-tools/             mkkeymaps.sh: precompiles the console keymaps at package build
+tools/             mkkeymaps.sh precompiles the console keymaps at package build; matrix.sh runs the kernel matrix
 vectors/           language-neutral test vectors (cpio, module resolution, LUKS2)
 debian/            the package
 man/               wisp(8), wisp.conf(5), wisp-init(7)
