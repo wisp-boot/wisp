@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-16)
 
 - A kernel whose package ships a module without its dependency no longer fails the build. The
   default selection takes every module under `kernel/`, and Ubuntu's `linux-modules-6.8.0-*-generic`

@@ -1,3 +1,19 @@
+wisp (0.4.0) unstable; urgency=medium
+
+  * A module that a directory selector takes in and that the kernel's module
+    tree cannot load, because a dependency is neither a module nor built in,
+    is left out and named in the build's output instead of failing the
+    build; a module asked for by name still fails it. Ubuntu's generic
+    kernels from 5.15 to 6.17 ship v4l2loopback in linux-modules while its
+    videodev is in linux-modules-extra: without the extra package the build
+    stopped there, the kernel package stayed half-configured and apt failed
+    on it from then on.
+  * make matrix: the default selection resolved and built against the kernel
+    packages of Ubuntu 22.04 and 24.04, with and without
+    linux-modules-extra.
+
+ -- Richard Robert Reitz <reitzrobert77@gmail.com>  Wed, 16 Dec 2026 16:59:08 +0100
+
 wisp (0.3.0) unstable; urgency=medium
 
   * An upgrade from one wisp version to the next rebuilds the initramfs of
