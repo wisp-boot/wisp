@@ -111,7 +111,13 @@ removes a subtree again and wins over
 .B +dir
 regardless of line order. Subtrees match whole path components. Cutouts shape
 only the selected set; a dependency that lives in an excluded subtree is still
-pulled in when a selected module needs it. Without this file the selection is, in
+pulled in when a selected module needs it. A
+.I name
+that is neither a module nor built into the kernel, or that depends on
+something that is neither, fails the build. A module taken in by a directory
+selector in that position is left out and named in the build's output: the
+kernel's tree cannot load it, as when a kernel package ships a module whose
+dependency is in a package that is not installed. Without this file the selection is, in
 the spirit of initramfs-tools' "most", every module of the kernel except the
 subtrees that cannot matter before the root file system is mounted: network,
 sound, media, staging, InfiniBand, Bluetooth, IIO sensors, hwmon, the

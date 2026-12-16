@@ -82,6 +82,7 @@ func TestVectorModules(t *testing.T) {
 		mk("kernel/drivers/mid.ko", "base", "softdep=pre: aes post: helper")
 		mk("kernel/fs/ext4.ko", "mid", "alias=fs-ext4", "alias=fs-ext3")
 		mk("kernel/fs/netfs.ko", "helper")
+		mk("kernel/fs/orphan.ko", "absent_thing") // selected, but the tree cannot load it: left out
 		mk("kernel/drivers/net/helper.ko", "")
 		mk("kernel/drivers/net/e1000.ko", "")
 		mk("kernel/drivers/gpu/drm.ko", "")

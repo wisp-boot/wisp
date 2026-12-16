@@ -348,6 +348,86 @@ func TestResolveSelectorsAndBuild(t *testing.T) {
 	}
 }
 
+// A directory selector takes what the tree can load: a selected module whose
+// dependency closure reaches something that is neither a module nor builtin
+// is left out and reported, nothing is pulled in on its behalf, and neither
+// the table nor the firmware set knows it. The same module asked for by name
+// is a demand, and the build refuses.
+func TestResolveLeavesOutWhatTheTreeCannotLoad(t *testing.T) {
+	root := t.TempDir()
+	const ver = "9.9.9-test"
+	mod := filepath.Join(root, ver)
+	mk := func(rp, deps string, extra ...string) { makeKo(t, filepath.Join(mod, rp), deps, extra...) }
+	mk("kernel/drivers/base.ko", "")
+	mk("kernel/drivers/ok.ko", "builtin_thing,base")
+	mk("kernel/drivers/cam/loop.ko", "videodev", "firmware=cam/loop.bin") // as Ubuntu's linux-modules ships v4l2loopback
+	mk("kernel/drivers/cam/sensor.ko", "bridge,glue,base")
+	mk("kernel/media/bridge.ko", "videodev,mc")
+	mk("kernel/media/glue.ko", "")
+	os.WriteFile(filepath.Join(mod, "modules.builtin"), []byte("kernel/drivers/builtin-thing.ko\n"), 0o644)
+	tree := kmod.Load(mod)
+
+	res, err := Resolve([]string{"+dir:kernel/drivers"}, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"kernel/drivers/base.ko", "kernel/drivers/ok.ko"}; !reflect.DeepEqual(res.Order, want) {
+		t.Fatalf("order\n got %v\nwant %v", res.Order, want)
+	}
+	wantSkipped := []Skipped{
+		{Path: "kernel/drivers/cam/loop.ko", Lacks: []string{"videodev"}},
+		{Path: "kernel/drivers/cam/sensor.ko", Lacks: []string{"mc", "videodev"}}, // through bridge
+	}
+	if !reflect.DeepEqual(res.Skipped, wantSkipped) {
+		t.Fatalf("skipped\n got %+v\nwant %+v", res.Skipped, wantSkipped)
+	}
+	if len(res.Missing) != 0 || !reflect.DeepEqual(res.Builtin, []string{"builtin_thing"}) {
+		t.Fatalf("missing %v builtin %v", res.Missing, res.Builtin)
+	}
+	if len(res.Firmware) != 0 {
+		t.Fatalf("firmware of a module that was left out: %v", res.Firmware)
+	}
+	if len(res.Table) != 2 || res.Table[0].Key != "base" || res.Table[1].Key != "ok" {
+		t.Fatalf("table: %+v", res.Table)
+	}
+
+	// by name it is a demand; the selector then has nothing left to say about it
+	r, err := Resolve([]string{"loop", "+dir:kernel/drivers"}, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.Missing, []string{"videodev"}) || !reflect.DeepEqual(r.Skipped, wantSkipped[1:]) {
+		t.Fatalf("missing %v skipped %+v", r.Missing, r.Skipped)
+	}
+
+	os.WriteFile(filepath.Join(root, "init"), []byte("#!/bin/sh\n"), 0o755)
+	manifest := func(entry string) *Manifest {
+		m, err := ParseManifestString("format = 1\nkernel = "+ver+"\n[modules]\n"+entry+"\n[files]\n/init = init\n", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	built, err := Build(manifest("+dir:kernel/drivers"), root)
+	if err != nil {
+		t.Fatalf("a selector over a tree with an unloadable module must build: %v", err)
+	}
+	for _, x := range readCpio(t, built.Cpio) {
+		if strings.Contains(x.name, "/cam") || strings.Contains(x.name, "/media") {
+			t.Fatalf("%s is in the archive", x.name)
+		}
+		if x.name == "lib/modules/"+ver+"/"+modtab.Name && (bytes.Contains(x.data, []byte("loop")) || bytes.Contains(x.data, []byte("sensor"))) {
+			t.Fatalf("%s names a module that was left out:\n%s", modtab.Name, x.data)
+		}
+	}
+	if len(built.Resolution.Skipped) != 2 {
+		t.Fatalf("skipped: %+v", built.Resolution.Skipped)
+	}
+	if _, err := Build(manifest("sensor"), root); err == nil || !strings.Contains(err.Error(), "mc, videodev") {
+		t.Fatalf("a named module without its dependencies must fail the build, got %v", err)
+	}
+}
+
 // Firmware placement: names come from the modules' firmware= fields, files
 // are taken from the firmware root with their compressed suffix, symlink
 // chains are kept as links plus one copy of the target, absent names are

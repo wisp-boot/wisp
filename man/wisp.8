@@ -88,8 +88,9 @@ would use.
 .B resolve
 Show the module resolution for names and selectors against
 .IR /lib/modules/ version :
-the files in load order, the names that are built into the kernel, and any
-that are missing.
+the files in load order, the names that are built into the kernel, the
+directory-selected modules left out because a dependency is not in the tree,
+and any names that are missing.
 .TP
 .B update-initramfs
 The initramfs-tools compatible facade.

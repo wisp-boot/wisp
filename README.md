@@ -103,6 +103,13 @@ kernel that is about 3200 modules and an initrd of about 78 MB, 22 MB of which i
 /etc/modprobe.d are honoured. Modules are loaded at boot only when hardware matches, so declaring
 many costs archive size and early-boot memory, not time.
 
+A module asked for by name must be there with all its dependencies, or the build refuses. A
+module that a directory selector takes in and that the kernel's tree cannot load, because a
+dependency is neither a module nor built in, is left out and named in the build's output; nothing
+is pulled in on its behalf. Kernel packages do ship such modules: Ubuntu's linux-modules carries
+v4l2loopback while its videodev is in linux-modules-extra, which a kernel installed as a mere
+dependency comes without.
+
 `/etc/wisp/lvm.tab`, the device-mapper table of the root logical volume. Recorded from the
 running system when absent. Rebuild the initramfs after resizing the root volume.
 

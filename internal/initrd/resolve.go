@@ -16,9 +16,16 @@ import (
 type Resolution struct {
 	Order    []string        // module paths relative to the tree, dependency-first, deduplicated
 	Builtin  []string        // requested names compiled into the kernel (no file)
-	Missing  []string        // requested names that are neither a module nor builtin
+	Missing  []string        // names, and dependencies of names, that are neither a module nor builtin
+	Skipped  []Skipped       // directory-selected modules left out because the tree cannot load them
 	Firmware []string        // firmware file names the emitted modules declare (firmware= in .modinfo), sorted
 	Table    []modtab.Module // the emitted modules' key, path, depends=, softdep= and alias=, sorted by key
+}
+
+// Skipped is a directory-selected module that Resolve left out.
+type Skipped struct {
+	Path  string   // relative to the tree
+	Lacks []string // what its dependency closure names that is neither a module nor builtin, sorted
 }
 
 // Resolve computes the exact set of module files to place in the initrd, in a
@@ -43,6 +50,17 @@ type Resolution struct {
 // kernel/drivers-foo). Cutouts shape only the top-level set: a dependency that
 // lives in an excluded subtree is still pulled in when a selected module
 // needs it.
+//
+// A name is a demand: when it, or anything in its dependency closure, is
+// neither a module of the tree nor builtin, that is reported in Missing and
+// Build refuses. A directory selector is a set: whatever the subtree holds
+// that the tree can load. A selected module whose dependency closure reaches
+// something that is neither a module nor builtin could not be loaded from the
+// initrd either, so it is left out and reported in Skipped, and nothing is
+// pulled in on its behalf. Kernel packages do ship such modules: Ubuntu's
+// linux-modules carries v4l2loopback while its videodev is in
+// linux-modules-extra, which a kernel installed as a mere dependency comes
+// without.
 func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 	var names, inc, exc []string
 	for _, e := range entries {
@@ -72,9 +90,10 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 	}
 
 	info := map[string]*modtab.Module{}
-	firmware := map[string]bool{}
+	fw := map[string][]string{}
 	// deps reads a module's .modinfo once: depends= drives the resolution,
-	// softdep=, alias= and firmware= are recorded for the table and the firmware set.
+	// softdep=, alias= and firmware= are kept for the table and the firmware
+	// set, which hold the emitted modules only.
 	deps := func(key string) ([]string, error) {
 		if m, ok := info[key]; ok {
 			return m.Depends, nil
@@ -96,14 +115,49 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 			m.SoftPost = append(m.SoftPost, kmod.Key(d))
 		}
 		info[key] = m
-		for _, f := range kmod.Values(elf, "firmware") {
-			firmware[f] = true
-		}
+		fw[key] = kmod.Values(elf, "firmware")
 		return m.Depends, nil
+	}
+
+	// lacks returns what stands between a module and being loadable: the keys
+	// in its dependency closure that are neither a module of the tree nor
+	// builtin, sorted. Empty for a module the tree can load.
+	lacks := func(root string) ([]string, error) {
+		var out []string
+		walked := map[string]bool{}
+		var walk func(key string) error
+		walk = func(key string) error {
+			if walked[key] {
+				return nil
+			}
+			walked[key] = true
+			if _, ok := tree.Index[key]; !ok {
+				if !tree.Builtin[key] {
+					out = append(out, key)
+				}
+				return nil
+			}
+			d, err := deps(key)
+			if err != nil {
+				return err
+			}
+			for _, x := range d {
+				if err := walk(x); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := walk(root); err != nil {
+			return nil, err
+		}
+		sort.Strings(out)
+		return out, nil
 	}
 
 	res := &Resolution{}
 	seen := map[string]bool{}
+	var emitted []string
 	var visit func(key string) error
 	visit = func(key string) error {
 		if seen[key] {
@@ -128,6 +182,7 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 			}
 		}
 		res.Order = append(res.Order, tree.Index[key])
+		emitted = append(emitted, key)
 		return nil
 	}
 	for _, n := range names {
@@ -136,17 +191,32 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 		}
 	}
 	for _, k := range dirKeys {
+		if seen[k] {
+			continue // a name or a dependency brought it in already
+		}
+		l, err := lacks(k)
+		if err != nil {
+			return nil, err
+		}
+		if len(l) > 0 {
+			res.Skipped = append(res.Skipped, Skipped{Path: tree.Index[k], Lacks: l})
+			continue
+		}
 		if err := visit(k); err != nil {
 			return nil, err
+		}
+	}
+	firmware := map[string]bool{}
+	for _, k := range emitted {
+		res.Table = append(res.Table, *info[k])
+		for _, f := range fw[k] {
+			firmware[f] = true
 		}
 	}
 	for f := range firmware {
 		res.Firmware = append(res.Firmware, f)
 	}
 	sort.Strings(res.Firmware)
-	for _, m := range info {
-		res.Table = append(res.Table, *m)
-	}
 	sort.Slice(res.Table, func(i, j int) bool { return res.Table[i].Key < res.Table[j].Key })
 	return res, nil
 }

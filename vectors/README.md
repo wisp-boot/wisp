@@ -27,6 +27,9 @@ section it does not know) selects subtrees with cutouts. `expected.order` is the
 sorted by key, plus the kernel's builtin list), `expected.cpio` the built initrd (uncompressed,
 source epoch 0), `expected.sha256` its digest.
 The resolution must come from the modules' own `.modinfo`, never from a depmod output.
+`kernel/fs/orphan.ko` is selected by `+dir:kernel/fs` but depends on a module the tree neither holds
+nor lists as builtin: a directory-selected module in that position is left out, so it appears in none
+of the expected files (asked for by name it would fail the build instead).
 
 ## luks/
 

@@ -203,6 +203,10 @@ func cmdBuild(args []string) int {
 	sum := sha256.Sum256(blob)
 	fmt.Fprintf(os.Stderr, "%s: %d bytes, kernel %s, %d module(s) + %d builtin, %d firmware entries (%d names absent), sha256=%s%s\n",
 		o.output, len(blob), m.Kernel, len(res.Resolution.Order), len(res.Resolution.Builtin), res.FirmwareFiles, len(res.FirmwareMissing), hex.EncodeToString(sum[:]), note)
+	if sk := res.Resolution.Skipped; len(sk) > 0 {
+		fmt.Fprintf(os.Stderr, "wisp: %d module(s) left out, kernel %s cannot load them (a dependency is not in its module tree): %s\n",
+			len(sk), m.Kernel, strings.Join(skippedList(sk), "; "))
+	}
 	if o.verbose {
 		for _, rp := range res.Resolution.Order {
 			fmt.Fprintln(os.Stderr, "  "+rp)
@@ -223,6 +227,16 @@ func cmdManifest(args []string) int {
 	defer cleanup()
 	fmt.Print(m.String())
 	return 0
+}
+
+// skippedList renders the directory-selected modules the resolution left out,
+// each with what it lacks.
+func skippedList(sk []initrd.Skipped) []string {
+	out := make([]string, len(sk))
+	for i, s := range sk {
+		out[i] = fmt.Sprintf("%s (needs %s)", s.Path, strings.Join(s.Lacks, ", "))
+	}
+	return out
 }
 
 // cmdLuksTab prints the LUKS table for a device or a detached header file, as
@@ -260,6 +274,12 @@ func cmdResolve(args []string) int {
 	}
 	if len(res.Builtin) > 0 {
 		fmt.Printf("# builtin (no file needed): %s\n", strings.Join(res.Builtin, ", "))
+	}
+	if len(res.Skipped) > 0 {
+		fmt.Printf("# left out, a dependency is neither a module nor builtin: %d module(s)\n", len(res.Skipped))
+		for _, s := range skippedList(res.Skipped) {
+			fmt.Println("#   " + s)
+		}
 	}
 	if len(res.Missing) > 0 {
 		fmt.Printf("# MISSING: %s\n", strings.Join(res.Missing, ", "))

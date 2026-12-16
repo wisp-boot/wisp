@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- A kernel whose package ships a module without its dependency no longer fails the build. The
+  default selection takes every module under `kernel/`, and Ubuntu's `linux-modules-6.8.0-*-generic`
+  carries `kernel/v4l2loopback/v4l2loopback.ko` while its `videodev` is in `linux-modules-extra`. On
+  a 6.8 kernel installed without the extra package `wisp build` stopped with "modules neither
+  present nor builtin: videodev", the kernel package stayed half-configured and every later apt run
+  failed on it. A module that a directory selector takes in and that the tree cannot load is now
+  left out and named in the build's output (`wisp resolve` lists them too); nothing is pulled in on
+  its behalf. A module asked for by name is still a demand, and the build refuses as before. A tree
+  without such a module resolves to the same bytes as before; the module vector gained
+  `kernel/fs/orphan.ko`, which must appear in none of the expected files.
+
 ## 0.3.0 (2026-09-18)
 
 - The LUKS2 header is parsed by the builder, not by the init. `wisp build` reads the header of
