@@ -79,6 +79,23 @@ which is what a verifier needs to rebuild the same bytes elsewhere.
 .B \-v
 lists the modules that went in. The compressed size, the SHA-256 of the
 output and the SHA-256 of the uncompressed archive are printed.
+.IP
+The build is refused when the kernel could not boot from the result: its
+modules are compressed files and the kernel does not decompress modules
+.RB ( wisp-init (7)
+hands a module to the kernel as it is); the kernel lacks initramfs, zstd
+(unless
+.BR "\-\-compress none" )
+or devtmpfs support; a key source is configured and
+.BR dm_mod " or " dm_crypt
+is neither in the selection nor built in; the root file system's driver is
+not built into the kernel (the init loads no file system module). The
+kernel's configuration is read from
+.IR /boot/config\- version
+and what is built in from the tree's
+.IR modules.builtin ;
+a rule whose source is absent is skipped, and an explicit manifest is judged
+by the kernel rules only.
 .TP
 .B manifest
 Print the manifest that

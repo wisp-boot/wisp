@@ -164,12 +164,7 @@ func cmdBuild(args []string) int {
 	if o.output == "" {
 		o.output = "/boot/initrd.img-" + o.kernel
 	}
-	m, cleanup, err := manifestFor(o)
-	if err != nil {
-		return die("build: %v", err)
-	}
-	defer cleanup()
-	res, err := initrd.Build(m, modulesRoot)
+	m, res, err := construct(o)
 	if err != nil {
 		return die("%v", err)
 	}
@@ -220,7 +215,7 @@ func cmdManifest(args []string) int {
 	if _, _, err := parseBuildFlags("manifest", args, &o); err != nil {
 		return 1
 	}
-	m, cleanup, err := manifestFor(o)
+	m, _, cleanup, err := manifestFor(o)
 	if err != nil {
 		return die("manifest: %v", err)
 	}
@@ -288,49 +283,78 @@ func cmdResolve(args []string) int {
 	return 0
 }
 
+// construct assembles the manifest for o and builds the archive in memory.
+// It refuses what wisp-init could not boot (preflight.go). Nothing is written
+// outside the stage directory, so "wisp check" builds through here too.
+func construct(o buildOpts) (*initrd.Manifest, *initrd.Result, error) {
+	m, facts, cleanup, err := manifestFor(o)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build: %v", err)
+	}
+	defer cleanup()
+	res, err := initrd.Build(m, modulesRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if why := cannotBoot(m.Kernel, res, facts, o.compress); len(why) > 0 {
+		return nil, nil, fmt.Errorf("build: kernel %s could not boot from this initramfs: %s", m.Kernel, strings.Join(why, "; "))
+	}
+	return m, res, nil
+}
+
+// bootFacts is what assemble learns about the machine that is not part of the
+// manifest and that the rules in preflight.go need.
+type bootFacts struct {
+	key     string // how the volume key is obtained: none, passphrase, credential or a provider's name
+	rootFS  string // the type wisp-init will mount the root as, "" when the builder cannot know it
+	volumes bool   // a volume table is placed: the root is a logical volume
+}
+
 // manifestFor returns the manifest to build from: the given one, or one
-// assembled into a stage directory (a temporary one unless --stage).
-func manifestFor(o buildOpts) (*initrd.Manifest, func(), error) {
+// assembled into a stage directory (a temporary one unless --stage). The
+// facts are nil for a given manifest: it says nothing about the machine.
+func manifestFor(o buildOpts) (*initrd.Manifest, *bootFacts, func(), error) {
 	none := func() {}
 	if o.manifest != "" {
 		m, err := initrd.ParseManifest(o.manifest)
-		return m, none, err
+		return m, nil, none, err
 	}
 	stage := o.stage
 	cleanup := none
 	if stage == "" {
 		d, err := os.MkdirTemp("", "wisp-stage.")
 		if err != nil {
-			return nil, none, err
+			return nil, nil, none, err
 		}
 		stage = d
 		cleanup = func() { os.RemoveAll(d) }
 	} else if err := os.MkdirAll(stage, 0o755); err != nil {
-		return nil, none, err
+		return nil, nil, none, err
 	}
-	m, err := assemble(o.kernel, stage)
+	m, facts, err := assemble(o.kernel, stage)
 	if err != nil {
 		cleanup()
-		return nil, none, err
+		return nil, nil, none, err
 	}
 	if err := os.WriteFile(filepath.Join(stage, "manifest"), []byte(m.String()), 0o644); err != nil {
 		cleanup()
-		return nil, none, err
+		return nil, nil, none, err
 	}
-	return m, cleanup, nil
+	return m, facts, cleanup, nil
 }
 
-// assemble writes the generated files into stage and returns the manifest.
-func assemble(kernel, stage string) (*initrd.Manifest, error) {
+// assemble writes the generated files into stage and returns the manifest
+// and what it learned about the machine on the way.
+func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 	if fi, err := os.Stat(filepath.Join(modulesRoot, kernel)); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("no module tree for kernel %s under %s", kernel, modulesRoot)
+		return nil, nil, fmt.Errorf("no module tree for kernel %s under %s", kernel, modulesRoot)
 	}
 	init := initBinary
 	if v := os.Getenv("WISP_INIT"); v != "" {
 		init = v
 	}
 	if _, err := os.Stat(init); err != nil {
-		return nil, fmt.Errorf("init binary %s: %w", init, err)
+		return nil, nil, fmt.Errorf("init binary %s: %w", init, err)
 	}
 
 	// 1. the runtime configuration, completed
@@ -365,16 +389,16 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 	}
 	lay, err := inspectRoot()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if key != "none" {
 		if conf["luks.uuid"] == "" {
 			if luksEntry == nil {
-				return nil, fmt.Errorf("key=%s but no LUKS entry in /etc/crypttab and no luks.uuid in wisp.conf", key)
+				return nil, nil, fmt.Errorf("key=%s but no LUKS entry in /etc/crypttab and no luks.uuid in wisp.conf", key)
 			}
 			u, err := luksUUIDOf(luksEntry.source)
 			if err != nil {
-				return nil, fmt.Errorf("crypttab %s: %w", luksEntry.source, err)
+				return nil, nil, fmt.Errorf("crypttab %s: %w", luksEntry.source, err)
 			}
 			set("luks.uuid", u)
 		}
@@ -387,16 +411,21 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 			}
 		}
 	} else if lay.crypt != nil {
-		return nil, fmt.Errorf("key=none but the root file system is on dm-crypt (%s)", lay.crypt.name)
+		return nil, nil, fmt.Errorf("key=none but the root file system is on dm-crypt (%s)", lay.crypt.name)
 	}
+	facts := &bootFacts{key: key}
 	if conf["root"] == "" && lay.device != "" {
 		set("root", lay.device)
+		facts.rootFS = probedAs(lay.fstype) // the root the builder recorded is the one mounted now
+	}
+	if t := conf["rootfstype"]; t != "" {
+		facts.rootFS = t
 	}
 	// 1b. the console keymap: from wisp.conf (keymap = system | none | <layout>[:<variant>]),
 	//     by default the layout in /etc/default/keyboard; one of the package's precompiled files
 	keymapRec, keymapFile, err := resolveKeymap(conf["keymap"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if keymapRec != "" {
 		set("keymap", keymapRec)
@@ -407,7 +436,7 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 		fmt.Fprintf(&sb, "%s = %s\n", k, conf[k])
 	}
 	if err := os.WriteFile(filepath.Join(stage, "wisp.conf"), []byte(sb.String()), 0o644); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	m := &initrd.Manifest{Kernel: kernel, Dir: stage}
@@ -444,7 +473,7 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 	// 2c. blacklist from /etc/modprobe.d: modules the coldplug must not load on an alias match
 	if bl := readBlacklist("/etc/modprobe.d"); len(bl) > 0 {
 		if err := os.WriteFile(filepath.Join(stage, "modules.blacklist"), []byte(strings.Join(bl, "\n")+"\n"), 0o644); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: "/etc/wisp/modules.blacklist", Source: filepath.Join(stage, "modules.blacklist")})
 	}
@@ -452,20 +481,22 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 	// 3. the volume table
 	if b, err := os.ReadFile(filepath.Join(confDir, "lvm.tab")); err == nil {
 		if err := os.WriteFile(filepath.Join(stage, "lvm.tab"), b, 0o644); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: "/etc/wisp/lvm.tab", Source: filepath.Join(stage, "lvm.tab")})
+		facts.volumes = true
 	} else if lay.lvmTab != "" {
 		if err := os.WriteFile(filepath.Join(stage, "lvm.tab"), []byte(lay.lvmTab), 0o644); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: "/etc/wisp/lvm.tab", Source: filepath.Join(stage, "lvm.tab")})
+		facts.volumes = true
 	}
 
 	// 4. a detached header copy, if configured
 	if h := conf["luks.header"]; h != "" {
 		if _, err := os.Stat(h); err != nil {
-			return nil, fmt.Errorf("luks.header %s: %w", h, err)
+			return nil, nil, fmt.Errorf("luks.header %s: %w", h, err)
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: h, Source: h})
 	}
@@ -477,16 +508,16 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 		if src == "" {
 			dev, err := luks.FindByUUID(conf["luks.uuid"])
 			if err != nil {
-				return nil, fmt.Errorf("luks.uuid %s: %w (the container must be present to record its header)", conf["luks.uuid"], err)
+				return nil, nil, fmt.Errorf("luks.uuid %s: %w (the container must be present to record its header)", conf["luks.uuid"], err)
 			}
 			src = dev
 		}
 		tab, err := luksmeta.Read(src)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := os.WriteFile(filepath.Join(stage, "luks.tab"), tab.Marshal(), 0o644); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: lukstab.Path, Source: filepath.Join(stage, "luks.tab")})
 	}
@@ -494,10 +525,10 @@ func assemble(kernel, stage string) (*initrd.Manifest, error) {
 	// 5. a key provider and its configuration
 	pf, err := providerFiles(key, providerRoot, filepath.Join(confDir, "key"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m.Files = append(m.Files, pf...)
-	return m, nil
+	return m, facts, nil
 }
 
 // readBlacklist collects the `blacklist <module>` lines of every *.conf under

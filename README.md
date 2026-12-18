@@ -170,7 +170,8 @@ Ubuntu archive keyring; the system's apt is not touched and no root is needed), 
 runs the default selection against the tree: once as the package alone leaves it, and once with
 linux-modules-extra on top where the kernel has one. A tree passes when the selection resolves
 with nothing missing, the modules for the way to an encrypted root on common hardware are in the
-archive or built in, the kernel decompresses its own modules and unpacks a zstd initramfs, and
+archive or built in, the rules by which `wisp build` refuses a kernel find nothing (it
+decompresses its own modules, unpacks a zstd initramfs, has devtmpfs, and ext4 is built in), and
 two builds give the same bytes. The script reads the archive as it is on the day, so a kernel
 published tomorrow is covered tomorrow. It does not boot anything: the hooks, the boot loader and
 the init on real hardware remain for the virtual machine.
@@ -179,11 +180,22 @@ the init on real hardware remain for the virtual machine.
 
 Ubuntu's standard encrypted installation (LUKS2 with a linear logical volume holding ext4), LUKS2
 with the root file system directly inside, a root file system without encryption on a plain
-partition; ext4, xfs and single-device btrfs mounted without options (the default subvolume).
+partition. The root file system is ext4, xfs or single-device btrfs mounted without options (the
+default subvolume), and its driver has to be built into the kernel: wisp-init loads no file
+system module. With Ubuntu's kernels that leaves ext4; xfs and btrfs are modules there, and a
+btrfs root halts at the mount.
 Not supported in this release: LUKS1, software RAID, multi-device btrfs, a btrfs root that needs
 `subvol=` (there are no root mount options yet; Ubuntu's btrfs installation uses `@`), LUKS on a
 logical volume, LVM without LUKS, striped, thin or RAID logical volumes, resume from hibernation,
 network root. Unsupported layouts are rejected by `wisp build`, before a reboot.
+
+`wisp build` also refuses a kernel that could not boot from the initramfs it would get, and
+leaves the previous image in place: compressed modules when the kernel does not decompress them
+(wisp-init hands a module file to the kernel as it is); a kernel without initramfs, zstd or
+devtmpfs support; a key source without `dm_mod` and `dm_crypt` in the selection or built in;
+a root file system whose driver is a module. The kernel's configuration is read from
+`/boot/config-<version>` and what is built in from the tree's `modules.builtin`; a rule whose
+source is absent is skipped, and a hand-written manifest is judged by the kernel rules only.
 
 ## Layout of the repository
 

@@ -23,13 +23,13 @@ package main
 //     one such module failed the build of every kernel that shipped it.
 //   - What the way to an encrypted root on common hardware needs is in the
 //     archive or built into the kernel.
-//   - Compressed modules are decompressed by the kernel: wisp-init hands the
-//     file to finit_module and has no decompressor of its own. The kernel
-//     unpacks a zstd initramfs.
+//   - The rules by which wisp build refuses a kernel that could not boot from
+//     its initramfs (preflight.go) find nothing: the kernel decompresses its
+//     modules, unpacks a zstd archive and has devtmpfs, dm_mod and dm_crypt
+//     are at hand, and ext4 is built in.
 //   - Two builds give the same bytes.
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"os"
@@ -61,30 +61,6 @@ func TestMatrix(t *testing.T) {
 	if len(tree.Index) == 0 {
 		t.Fatalf("%s holds no modules", dir)
 	}
-	compressed := 0
-	for _, rp := range tree.Index {
-		if !strings.HasSuffix(rp, ".ko") {
-			compressed++
-		}
-	}
-
-	// the kernel configuration the package ships
-	if p := os.Getenv("WISP_MATRIX_CONFIG"); p != "" {
-		cfg, err := readKernelConfig(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if compressed > 0 && cfg["MODULE_DECOMPRESS"] != "y" {
-			t.Errorf("%d of %d modules are compressed and CONFIG_MODULE_DECOMPRESS is %q: wisp-init could not load them",
-				compressed, len(tree.Index), cfg["MODULE_DECOMPRESS"])
-		}
-		for _, k := range []string{"BLK_DEV_INITRD", "RD_ZSTD", "DEVTMPFS", "BLK_DEV_DM"} {
-			if cfg[k] != "y" {
-				t.Errorf("CONFIG_%s is %q, the initramfs needs it built in", k, cfg[k])
-			}
-		}
-	}
-
 	res, err := initrd.Resolve(defaultModules, tree)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +71,26 @@ func TestMatrix(t *testing.T) {
 	emitted := map[string]bool{}
 	for _, rp := range res.Order {
 		emitted[kmod.Key(rp)] = true
+	}
+	// the builder's own rules (preflight.go) for the layout the matrix stands
+	// for: LUKS opened with a passphrase, ext4, the archive packed with zstd.
+	// With the configuration the package ships they include that the kernel
+	// decompresses its modules and unpacks the archive.
+	in := bootInputs{emitted: emitted, builtin: tree.Builtin, facts: &bootFacts{key: "passphrase", rootFS: "ext4"}, compress: "zstd"}
+	for _, rp := range res.Order {
+		if !strings.HasSuffix(rp, ".ko") {
+			in.compressed++
+		}
+	}
+	if p := os.Getenv("WISP_MATRIX_CONFIG"); p != "" {
+		cfg, err := readKernelConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.config = cfg
+	}
+	for _, why := range bootProblems(in) {
+		t.Errorf("wisp build would refuse this kernel: %s", why)
 	}
 	for _, k := range matrixNeeds {
 		if emitted[k] || tree.Builtin[k] {
@@ -145,23 +141,4 @@ func TestMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-}
-
-// readKernelConfig reads the CONFIG_ lines of a kernel configuration file,
-// keys without the prefix.
-func readKernelConfig(path string) (map[string]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	cfg := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		k, v, ok := strings.Cut(sc.Text(), "=")
-		if ok && strings.HasPrefix(k, "CONFIG_") {
-			cfg[strings.TrimPrefix(k, "CONFIG_")] = v
-		}
-	}
-	return cfg, sc.Err()
 }

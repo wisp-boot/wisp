@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- `wisp build` refuses a kernel that could not boot from the initramfs it would get, instead of
+  leaving that to the boot: compressed modules without `CONFIG_MODULE_DECOMPRESS`, no
+  `CONFIG_BLK_DEV_INITRD`, `CONFIG_RD_ZSTD` (for a zstd archive) or `CONFIG_DEVTMPFS`, a key
+  source without `dm_mod` and `dm_crypt` in the selection or built in, and a root file system
+  whose driver is not built into the kernel. The last rule states a limit of wisp-init that the
+  documentation did not: it loads no file system module. On Ubuntu's kernels xfs and btrfs are
+  modules, and a btrfs root halts at "mount ... no such device" (reproduced in a virtual machine
+  with 0.4.0); such a root is now refused at build time, and the supported layouts say so. Each
+  rule refuses only what is certain to fail, and is skipped when its source
+  (`/boot/config-<version>`, `modules.builtin`) is absent: a hook that refuses without cause
+  leaves the kernel package half-configured. `make matrix` applies the same rules to every tree.
+
 ## 0.4.0 (2026-12-16)
 
 - A kernel whose package ships a module without its dependency no longer fails the build. The

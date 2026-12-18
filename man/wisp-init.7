@@ -68,7 +68,12 @@ system check.
 LUKS2 (aes-xts, SHA-2 or SHA-3 hashes) holding either the root file system
 directly or one linear logical volume; a root file system without LUKS on a
 plain partition; ext4, xfs and single-device btrfs mounted without options
-(the default subvolume). Not supported: LUKS1, software RAID, multi-device
+(the default subvolume). The driver of the root file system has to be built
+into the kernel: the init loads modules for the hardware it finds and no
+file system module, and
+.BR wisp (8)
+refuses to build for a kernel that has the driver as a module. With Ubuntu's
+kernels that leaves ext4. Not supported: LUKS1, software RAID, multi-device
 btrfs, a btrfs root that needs
 .B subvol=
 (there are no root mount options), LUKS on a logical volume, LVM without LUKS,

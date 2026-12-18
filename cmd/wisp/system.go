@@ -106,22 +106,21 @@ func checkRootMount(m rootMount) error {
 	return nil
 }
 
-// rootDevice returns the source device of the root mount after checking that
-// wisp-init can mount it.
-func rootDevice() (string, error) {
+// rootDevice returns the root mount after checking that wisp-init can mount it.
+func rootDevice() (rootMount, error) {
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
-		return "", err
+		return rootMount{}, err
 	}
 	defer f.Close()
 	m, err := rootMountFrom(f)
 	if err != nil {
-		return "", err
+		return rootMount{}, err
 	}
 	if err := checkRootMount(m); err != nil {
-		return "", err
+		return rootMount{}, err
 	}
-	return m.source, nil
+	return m, nil
 }
 
 // dmInfo describes a device-mapper device from sysfs.
@@ -156,6 +155,7 @@ func dmOf(dev string) (*dmInfo, error) {
 // rootLayout is what the builder needs to know about the root file system.
 type rootLayout struct {
 	device string  // the root mount's source
+	fstype string  // the root mount's file system type
 	crypt  *dmInfo // the dm-crypt device, if root is on or over one
 	lvmTab string  // recorded lvm.tab content, if root is a linear LV over crypt
 	lvName string
@@ -167,11 +167,12 @@ type rootLayout struct {
 // recorded with the crypt device replaced by @crypt@). Any other topology
 // is an error: the initramfs could not find the root.
 func inspectRoot() (*rootLayout, error) {
-	dev, err := rootDevice()
+	rm, err := rootDevice()
 	if err != nil {
 		return nil, err
 	}
-	lay := &rootLayout{device: dev}
+	dev := rm.source
+	lay := &rootLayout{device: dev, fstype: rm.fstype}
 	info, err := dmOf(dev)
 	if err != nil {
 		return lay, nil // a plain partition
