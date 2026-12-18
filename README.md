@@ -69,6 +69,37 @@ layouts are precompiled at package build (`tools/mkkeymaps.sh`), one file per XK
 layout and variant under `/usr/share/wisp/keymaps`, so the initramfs carries a byte
 copy of a package file.
 
+## Checking
+
+`wisp check` answers whether every installed kernel has the initramfs a build would give now. A
+build is a pure function of its inputs, so the check builds again, in memory, and compares with
+the image under `/boot` entry by entry. It writes nothing. One line per finding:
+
+```
+7.0.0-44-generic: ok: /boot/initrd.img-7.0.0-44-generic is what a build gives now
+7.0.0-43-generic: stale: /boot/initrd.img-7.0.0-43-generic is older than the system: 12 firmware entries differ from what a build gives now; update-initramfs -u -k 7.0.0-43-generic rebuilds it
+7.0.0-44-generic: problem: the LUKS header changed after the image was built (etc/wisp/luks.tab differs); wisp-init compares the two and halts; update-initramfs -u -k 7.0.0-44-generic rebuilds it
+dpkg: problem: linux-image-6.8.0-151-generic is half-configured; dpkg --configure -a finishes what it can
+```
+
+A *problem* is what the next boot or the next update would trip over: a kernel without an
+initramfs; an image that cannot be read; a LUKS table that no longer matches the header (a keyslot
+was added or removed, and wisp-init compares the two and halts); a volume table that no longer
+matches the root volume (it was extended or moved); a configuration built for another root or key
+source; a key provider's configuration that changed; a build that fails now, as the next kernel
+hook will; a kernel package, or wisp itself, that dpkg has not finished configuring. *Stale* is
+every other difference (firmware, microcode, modules, the keymap, the init of an earlier wisp):
+the image is older than the system and boots as it did. That is the normal state of every kernel
+but the newest after a firmware update, because the trigger rebuilds the newest only. An image
+another generator made is named and left alone. The exit status is 1 when there is a problem,
+0 otherwise; `-v` lists every entry that differs.
+
+The package runs the check by itself: `wisp-check.timer` once a day, and `wisp-check.path` after
+every package run (it watches dpkg's status file, and the check waits until dpkg and apt have let
+go of their locks). A problem leaves `wisp-check.service` failed and is logged with error
+priority: `systemctl --failed`, `journalctl -u wisp-check -p err`. Nothing is repaired
+automatically, and showing the state on a desktop is left to whatever watches failed units.
+
 ## Configuration
 
 Everything lives under `/etc/wisp`; none of the files is required for a standard installation
@@ -201,7 +232,7 @@ source is absent is skipped, and a hand-written manifest is judged by the kernel
 
 ```
 cmd/wisp-init/     the /init: coldplug, key sources, LUKS, volumes, root, switch_root
-cmd/wisp/          the builder, update-initramfs facade and kernel hooks
+cmd/wisp/          the builder, the check, update-initramfs facade and kernel hooks
 internal/kmod/     .modinfo reader and module decompression (zstd, xz, gzip) in pure Go (builder only)
 internal/modtab/   the module table modules.wisp: what the init knows about the modules
 internal/initrd/   manifest, deterministic cpio, module resolution, build
@@ -209,6 +240,7 @@ internal/luks/     LUKS2 volume-key recovery and device-mapper ioctls
 internal/luksmeta/ LUKS2 header JSON into the LUKS table (builder only)
 internal/lukstab/  the LUKS table luks.tab: what the init knows about the container
 tools/             mkkeymaps.sh precompiles the console keymaps at package build; matrix.sh runs the kernel matrix
+systemd/           the units that run wisp check daily and after every package run
 vectors/           language-neutral test vectors (cpio, module resolution, LUKS2)
 debian/            the package
 man/               wisp(8), wisp.conf(5), wisp-init(7)

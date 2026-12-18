@@ -1,0 +1,17 @@
+# Runs "wisp check": every installed kernel has an initramfs, and what the
+# init will act on at the next boot (the LUKS table, the volume table, the
+# configuration) still describes this machine. A problem ends the unit as
+# failed and is logged as an error; see wisp(8). The check writes nothing:
+# the file system is read-only for it, its stage directory is a private /tmp.
+[Unit]
+Description=wisp: compare the initramfs of every kernel with this system
+Documentation=man:wisp(8)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/wisp check -wait
+Nice=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

@@ -1,0 +1,13 @@
+# Once a day: what changes the LUKS header or the root volume (cryptsetup,
+# lvextend) tells nobody that the initramfs has to be rebuilt.
+[Unit]
+Description=wisp: daily comparison of the initramfs images with this system
+Documentation=man:wisp(8)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

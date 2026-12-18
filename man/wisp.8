@@ -24,6 +24,12 @@ wisp \- build a reproducible initramfs from declared inputs
 .RI [ \-k " version" | all ]
 .RI [ \-b " dir" ]
 .RB [ \-v ]
+.br
+.B wisp check
+.RI [ \-k " version" ]
+.RI [ \-b " dir" ]
+.RB [ \-wait ]
+.RB [ \-v ]
 .SH DESCRIPTION
 .B wisp
 assembles an initramfs whose bytes are a pure function of a manifest and the
@@ -131,6 +137,46 @@ Print the LUKS table
 .B build
 places at /etc/wisp/luks.tab for this container (see
 .BR wisp.conf (5)).
+.TP
+.B check
+Build the initramfs of every installed kernel again, in memory, and compare
+it entry by entry with the image under
+.I /boot
+.RB ( \-b
+selects another directory,
+.B \-k
+one kernel). Nothing is written. One line is printed per finding, of the
+form
+.IR subject ": " class ": " text ,
+where the subject is a kernel version or
+.BR dpkg .
+.IP
+A
+.B problem
+is what the next boot or the next update would trip over: a kernel without
+an initramfs; an image that cannot be read; a LUKS table that differs from
+the header (a keyslot was added or removed; the init compares the two and
+halts); a volume table that differs from the root volume (it was extended or
+moved); a configuration built for another root or key source; a changed key
+provider configuration; a build that fails now, as the next kernel hook or
+trigger run will; a kernel package, or wisp itself, that dpkg has left
+unpacked or half-configured.
+.B stale
+is every other difference: firmware, microcode, modules, the keymap, the
+init of another wisp version. Such an image is older than the system and
+boots as it did; every kernel but the newest is in that state after a
+firmware update, because the trigger rebuilds the newest only. An image
+another generator made is reported as a
+.B note
+and not compared.
+.IP
+.B \-v
+lists every entry that differs.
+.B \-wait
+waits while a dpkg or apt run holds the package database, where a kernel may
+be unpacked and not yet configured. The exit status is 1 when a problem was
+reported and 0 otherwise. Written to the journal, a problem line has error
+priority.
 .SH FILES
 .TP
 .I /etc/wisp/wisp.conf
@@ -145,8 +191,20 @@ A hand-maintained volume table; otherwise recorded from the running system.
 .I /usr/lib/wisp/key/
 Key providers, see
 .BR wisp.conf (5).
+.TP
+.IR wisp-check.service ", " wisp-check.timer ", " wisp-check.path
+Run
+.B wisp check \-wait
+once a day and after every package run (the path unit watches
+.IR /var/lib/dpkg/status ).
+A problem leaves the service failed:
+.BR "systemctl \-\-failed" ,
+.BR "journalctl \-u wisp-check \-p err" .
+Nothing is repaired automatically.
 .SH EXIT STATUS
-0 on success, 1 on any failure. The kernel hooks return 2 when called without a version.
+0 on success, 1 on any failure;
+.B check
+returns 1 when it reports a problem. The kernel hooks return 2 when called without a version.
 .SH SEE ALSO
 .BR wisp.conf (5),
 .BR wisp-init (7)

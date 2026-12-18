@@ -20,6 +20,13 @@ override_dh_auto_test:
 override_dh_auto_clean:
 	rm -rf build
 
+# The timer and the path unit are enabled and started with the package. The
+# check itself is not started by an installation: dpkg holds, at that moment,
+# the lock the check waits for; the path unit starts it when dpkg is done.
+override_dh_installsystemd:
+	dh_installsystemd --no-start wisp-check.service
+	dh_installsystemd wisp-check.timer wisp-check.path
+
 # The binaries are static Go programs, already stripped by the linker and
 # reproducible only if nothing touches them afterwards.
 override_dh_strip:

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `wisp check`: every installed kernel's initramfs is built again, in memory, and compared entry
+  by entry with the image under `/boot`; nothing is written. A *problem* (exit status 1) is what
+  the next boot or the next update would trip over: a kernel without an initramfs, an image that
+  cannot be read, a LUKS table that differs from the header or a volume table that differs from the
+  root volume (a keyslot was added, the volume was extended, and nothing rebuilt the initramfs), a
+  configuration built for another root or key source, a build that fails now, and a kernel package
+  or wisp itself that dpkg left unpacked or half-configured. Every other difference (firmware,
+  microcode, modules, the keymap, the init of another wisp version) is *stale* and does not fail
+  the check: after a firmware update every kernel but the newest is in that state. An image of
+  another generator is named and not compared. `internal/initrd` gained the reader for this:
+  `ReadCpio`, the inverse of `WriteCpio`, and `Split`, which takes an image apart into the
+  microcode archive and the unpacked main archive.
+- The package runs the check: `wisp-check.timer` daily and `wisp-check.path` after every package
+  run (it watches dpkg's status file; `wisp check -wait` waits until dpkg and apt have released
+  their locks). The service is confined to reading (`ProtectSystem=strict`, a private `/tmp`);
+  a problem leaves it failed and is logged with error priority. The kernel package that stayed
+  half-configured for three weeks before 0.4.0 would have shown on the day it happened.
 - `wisp build` refuses a kernel that could not boot from the initramfs it would get, instead of
   leaving that to the boot: compressed modules without `CONFIG_MODULE_DECOMPRESS`, no
   `CONFIG_BLK_DEV_INITRD`, `CONFIG_RD_ZSTD` (for a zstd archive) or `CONFIG_DEVTMPFS`, a key

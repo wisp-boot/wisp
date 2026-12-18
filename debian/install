@@ -1,3 +1,6 @@
 build/wisp-init usr/lib/wisp
 build/wisp usr/sbin
 build/keymaps usr/share/wisp
+systemd/wisp-check.service usr/lib/systemd/system
+systemd/wisp-check.timer usr/lib/systemd/system
+systemd/wisp-check.path usr/lib/systemd/system

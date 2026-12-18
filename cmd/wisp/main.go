@@ -32,6 +32,8 @@ func usage() {
              show the module resolution against /lib/modules/<version>
   luks-tab   <device|header file>
              print the LUKS table build places at /etc/wisp/luks.tab for this container
+  check      [-k <version>] [-b <dir>] [-wait] [-v]
+             compare every kernel's initramfs under /boot with what a build gives now; exit 1 on a problem
   update-initramfs  -c|-u|-d [-k <version>|all] [-b <dir>] [-v]
              initramfs-tools compatible facade (also reachable as update-initramfs)
   version
@@ -64,6 +66,8 @@ func main() {
 		os.Exit(cmdResolve(args))
 	case "luks-tab":
 		os.Exit(cmdLuksTab(args))
+	case "check":
+		os.Exit(cmdCheck(args))
 	case "update-initramfs":
 		os.Exit(updateInitramfs(args))
 	case "version", "--version", "-v":

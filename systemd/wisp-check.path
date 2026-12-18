@@ -1,0 +1,13 @@
+# After every package run: dpkg rewrites its status file, the check waits
+# until dpkg and apt have let go of their locks and then looks at the result,
+# so a kernel package that a failed hook left half-configured shows the same day.
+[Unit]
+Description=wisp: compare the initramfs images with this system after a package run
+Documentation=man:wisp(8)
+
+[Path]
+PathChanged=/var/lib/dpkg/status
+Unit=wisp-check.service
+
+[Install]
+WantedBy=paths.target
