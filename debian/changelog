@@ -1,3 +1,27 @@
+wisp (0.5.0) unstable; urgency=medium
+
+  * wisp check: every installed kernel's initramfs is built again in memory
+    and compared entry by entry with the image under /boot. A kernel without
+    an initramfs, an unreadable image, a LUKS or volume table that no longer
+    matches the disk, a configuration built for another setup, a build that
+    fails now and a kernel package dpkg left half-configured are problems
+    (exit status 1); older firmware, microcode, modules or keymap are
+    reported as stale.
+  * wisp-check.timer and wisp-check.path run the check daily and after every
+    package run; a problem leaves wisp-check.service failed and is logged
+    with error priority.
+  * wisp build refuses a kernel that could not boot from its initramfs:
+    compressed modules without module decompression in the kernel, a kernel
+    without initramfs, zstd or devtmpfs support, a key source without dm_mod
+    and dm_crypt, a root file system whose driver is not built in (wisp-init
+    loads no file system module; on Ubuntu's kernels that concerns xfs and
+    btrfs).
+  * update-initramfs, called from the kernel hook initramfs-tools leaves
+    behind when it is removed and not purged, leaves the work to wisp's own
+    hook: a kernel installation builds its initramfs once, not twice.
+
+ -- Richard Robert Reitz <reitzrobert77@gmail.com>  Fri, 18 Dec 2026 01:14:22 +0100
+
 wisp (0.4.0) unstable; urgency=medium
 
   * A module that a directory selector takes in and that the kernel's module

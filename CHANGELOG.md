@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-18)
 
 - `wisp check`: every installed kernel's initramfs is built again, in memory, and compared entry
   by entry with the image under `/boot`; nothing is written. A *problem* (exit status 1) is what
@@ -34,6 +34,7 @@
   `update-initramfs` leaves the work to wisp's own hook in the same directory. Until now a kernel
   installation built every initramfs twice, once through each hook. Without wisp's hook beside the
   other one it builds as before, so the doubt is resolved towards building twice.
+- wisp-init is unchanged.
 
 ## 0.4.0 (2026-12-16)
 
