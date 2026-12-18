@@ -62,6 +62,15 @@ file changes under the microcode directories of /lib/firmware; each rebuilds
 the newest kernel's initramfs as
 .B update-initramfs -u
 does.
+.PP
+initramfs-tools is removed, not purged, when wisp replaces it, so its own
+kernel hooks stay in those directories and call
+.BR update-initramfs .
+Called from one of them,
+.B update-initramfs
+says so and leaves the work to wisp's hook in the same directory: a kernel
+installation builds its initramfs once. Without wisp's hook beside it, it
+builds as on every other call.
 .SH VERBS
 .TP
 .B build

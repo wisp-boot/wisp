@@ -6,11 +6,62 @@ package main
 // other packages call, and the kernel maintainer hooks.
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// leftoverHook recognises the caller of update-initramfs as a kernel hook of
+// initramfs-tools and returns its path, or "".
+//
+// Installing wisp removes initramfs-tools without purging it, so its hooks
+// under /etc/kernel/postinst.d and postrm.d stay: they are configuration
+// files. Each does nothing unless an update-initramfs is installed, and one
+// is, this binary. A kernel installation therefore built every initramfs
+// twice, once through that hook and once through wisp's own, which sorts
+// after it. Called from such a hook, update-initramfs leaves the work to
+// wisp's hook, provided that hook is there: the same directory holds a
+// "wisp" that is this binary (self tells). In every other case it works as
+// before, so the doubt is resolved towards building twice, never towards
+// not building. parentCmdline is /proc/<parent>/cmdline.
+func leftoverHook(parentCmdline []byte, self func(path string) bool) string {
+	for _, arg := range bytes.Split(parentCmdline, []byte{0}) {
+		p := string(arg)
+		if filepath.Base(p) != "initramfs-tools" {
+			continue
+		}
+		dir := filepath.Dir(p)
+		if !strings.HasSuffix(dir, "/kernel/postinst.d") && !strings.HasSuffix(dir, "/kernel/postrm.d") {
+			continue
+		}
+		if self(filepath.Join(dir, "wisp")) {
+			return p
+		}
+	}
+	return ""
+}
+
+// calledFromLeftoverHook applies leftoverHook to the process that started this one.
+func calledFromLeftoverHook() string {
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", os.Getppid()))
+	if err != nil {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	me, err := os.Stat(exe)
+	if err != nil {
+		return ""
+	}
+	return leftoverHook(cmdline, func(path string) bool {
+		fi, err := os.Stat(path)
+		return err == nil && os.SameFile(me, fi)
+	})
+}
 
 func updateInitramfs(args []string) int {
 	mode, kver, bootDir := "", "", "/boot"

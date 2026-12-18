@@ -46,6 +46,11 @@ func main() {
 	dir := filepath.Dir(os.Args[0])
 	switch {
 	case self == "update-initramfs":
+		if hook := calledFromLeftoverHook(); hook != "" {
+			fmt.Fprintf(os.Stderr, "wisp: %s is a hook initramfs-tools left behind; %s does this work, nothing done here\n",
+				hook, filepath.Join(filepath.Dir(hook), "wisp"))
+			os.Exit(0)
+		}
 		os.Exit(updateInitramfs(os.Args[1:]))
 	case strings.HasSuffix(dir, "/kernel/postinst.d"):
 		os.Exit(kernelHook("postinst", os.Args[1:]))

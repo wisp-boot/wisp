@@ -30,6 +30,10 @@
   rule refuses only what is certain to fail, and is skipped when its source
   (`/boot/config-<version>`, `modules.builtin`) is absent: a hook that refuses without cause
   leaves the kernel package half-configured. `make matrix` applies the same rules to every tree.
+- Called from the kernel hook that initramfs-tools leaves behind when it is removed and not purged,
+  `update-initramfs` leaves the work to wisp's own hook in the same directory. Until now a kernel
+  installation built every initramfs twice, once through each hook. Without wisp's hook beside the
+  other one it builds as before, so the doubt is resolved towards building twice.
 
 ## 0.4.0 (2026-12-16)
 

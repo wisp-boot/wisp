@@ -63,6 +63,11 @@ Kernel updates call the hook under `/etc/kernel/postinst.d`, packages that call
 or change the microcode files reach the package's trigger handler. All are the `wisp`
 binary.
 
+initramfs-tools is removed, not purged, when wisp replaces it, so its own kernel hooks stay under
+`/etc/kernel/postinst.d` and `/etc/kernel/postrm.d` and call `update-initramfs`, which is wisp.
+Called from one of them, `update-initramfs` says so and leaves the work to wisp's hook in the same
+directory: a kernel installation builds its initramfs once, not twice.
+
 The passphrase prompt uses the keyboard layout from `/etc/default/keyboard`
 (`keymap = system`, the default); `keymap = none` keeps the kernel's US table. The
 layouts are precompiled at package build (`tools/mkkeymaps.sh`), one file per XKB
