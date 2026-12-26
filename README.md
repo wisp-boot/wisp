@@ -17,6 +17,18 @@ what it should have booted: rebuild the archive from the same public inputs and 
 The point of one static binary is that there is little to read, little to measure, and nothing
 to reach a shell through.
 
+## Status
+
+**Not audited.** wisp has had no independent security audit. It handles the key to your encrypted
+disk and decides whether the machine boots, so try it first on a virtual machine or on a machine
+you can do without, and keep a way back (see *Install*).
+
+wisp is written with the help of AI, Anthropic's Claude. Every commit so far names the model in its
+`Co-Authored-By` line.
+
+Reviews are welcome, above all of `cmd/wisp-init` and `internal/luks`: that code runs before the
+root file system is mounted and handles the key.
+
 ## How a boot works
 
 1. Mount proc, sysfs, devtmpfs and a tmpfs on `/run`.
