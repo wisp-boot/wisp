@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -80,7 +81,9 @@ func TestVectorModules(t *testing.T) {
 		mk("kernel/drivers/base.ko", "")
 		mk("kernel/drivers/char/tpm.ko", "", "alias=acpi*:MSFT0101:*", "alias=of:N*T*Ctcg,tpm-tis-i2c")
 		mk("kernel/drivers/mid.ko", "base", "softdep=pre: aes post: helper")
-		mk("kernel/fs/ext4.ko", "mid", "alias=fs-ext4", "alias=fs-ext3")
+		mk("kernel/fs/ext4.ko", "mid", "alias=fs-ext4", "alias=fs-ext3", "softdep=pre: crypto-crc32c")
+		mk("kernel/crypto/crc32c_generic.ko", "", "alias=crypto-crc32c", "alias=crc32c")
+		mk("kernel/arch/x86/crypto/crc32c-intel.ko", "", "alias=crypto-crc32c", "alias=crc32c", "alias=cpu:type:x86,ven*fam*mod*:feature:*0094*")
 		mk("kernel/fs/netfs.ko", "helper")
 		mk("kernel/fs/orphan.ko", "absent_thing") // selected, but the tree cannot load it: left out
 		mk("kernel/drivers/net/helper.ko", "")
@@ -89,7 +92,8 @@ func TestVectorModules(t *testing.T) {
 		mk("sound/core/snd.ko", "")
 		mk("kernel/drivers-foo/foo.ko", "")
 		os.WriteFile(filepath.Join(mod, "modules.builtin"), []byte("kernel/drivers/builtin-thing.ko\n"), 0o644)
-		os.WriteFile(filepath.Join(dir, "manifest"), []byte("format = 1\nkernel = "+ver+"\nsource_epoch = 0\n\n[modules]\nbuiltin_thing\n+dir:kernel/drivers\n+dir:kernel/fs\n+dir:kernel/crypto\n-dir:kernel/drivers/net\n-dir:kernel/drivers/gpu\n-dir:sound\n\n[files]\n/init = init\n/lib64 = link:usr/lib64\n"), 0o644)
+		os.WriteFile(filepath.Join(mod, "modules.builtin.modinfo"), []byte("builtin_thing.alias=crypto-builtin-thing\x00builtin_thing.license=GPL\x00"), 0o644)
+		os.WriteFile(filepath.Join(dir, "manifest"), []byte("format = 2\nkernel = "+ver+"\nsource_epoch = 0\n\n[modules]\nbuiltin_thing\n+dir:kernel/drivers\n+dir:kernel/fs\n+dir:kernel/crypto\n+dir:kernel/arch\n-dir:kernel/drivers/net\n-dir:kernel/drivers/gpu\n-dir:sound\n\n[load]\nfs-ext4\ncrypto-aes\ncrypto-builtin-thing\ncrypto-absent\n\n[files]\n/init = init\n/lib64 = link:usr/lib64\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "init"), []byte("#!/bin/sh\n"), 0o755)
 	}
 	m, err := ParseManifest(filepath.Join(dir, "manifest"))
@@ -101,11 +105,17 @@ func TestVectorModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeOrCompare(t, filepath.Join(dir, "expected.order"), []byte(strings.Join(res.Order, "\n")+"\n"))
-	writeOrCompare(t, filepath.Join(dir, "expected.modules.wisp"), (&modtab.Table{Modules: res.Table, Builtin: []string{"builtin_thing"}}).Marshal())
 	built, err := Build(m, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the boot list: dm_mod and dm_crypt are not in this tree, crypto-builtin-thing
+	// is built in, crypto-absent is nothing; the ext4 softdep names an alias
+	load, unserved := BootList(append(append([]string(nil), AlwaysLoad...), m.Load...), res, kmod.Load(mod))
+	if !reflect.DeepEqual(load, []string{"ext4", "aes"}) || !reflect.DeepEqual(unserved, []string{"dm_mod", "dm_crypt", "crypto-absent"}) {
+		t.Fatalf("boot list %q, unserved %q", load, unserved)
+	}
+	writeOrCompare(t, filepath.Join(dir, "expected.modules.wisp"), (&modtab.Table{Modules: res.Table, Builtin: []string{"builtin_thing"}, Load: load}).Marshal())
 	writeOrCompare(t, filepath.Join(dir, "expected.cpio"), built.Cpio)
 	writeOrCompare(t, filepath.Join(dir, "expected.sha256"), []byte(built.SHA256()+"\n"))
 	if !*update {

@@ -187,3 +187,27 @@ func TestDecompressXzMatchesTool(t *testing.T) {
 		t.Fatalf("xz: output differs (%d vs %d bytes)", len(got), len(orig))
 	}
 }
+
+// modules.builtin.modinfo is how a tree says what its built-in modules are
+// called: the boot list and the softdeps are resolved against it.
+func TestBuiltinAliases(t *testing.T) {
+	info := "aes_generic.alias=crypto-aes\x00aes_generic.alias=aes\x00aes_generic.license=GPL\x00" +
+		"ext4.alias=fs-ext4\x00ext4.softdep=pre: crc32c\x00noalias.alias=\x00garbage\x00"
+	got := BuiltinAliases([]byte(info))
+	if want := []string{"crypto-aes", "aes", "fs-ext4"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := BuiltinAliases(nil); got == nil || len(got) != 0 {
+		t.Fatalf("an empty file: %#v, want an empty, non-nil list", got)
+	}
+
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "modules.builtin"), []byte("kernel/crypto/aes_generic.ko\nkernel/fs/ext4/ext4.ko\n"), 0o644)
+	if tr := Load(dir); tr.BuiltinAliases != nil || !tr.Builtin["ext4"] {
+		t.Fatalf("without modules.builtin.modinfo: aliases %#v, builtin %v", tr.BuiltinAliases, tr.Builtin)
+	}
+	os.WriteFile(filepath.Join(dir, "modules.builtin.modinfo"), []byte(info), 0o644)
+	if tr := Load(dir); len(tr.BuiltinAliases) != 3 {
+		t.Fatalf("with modules.builtin.modinfo: %q", tr.BuiltinAliases)
+	}
+}

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-package main
+package modtab
 
 // Hermetic tests of the fnmatch matcher: literals, * ?, character classes
 // with ranges and negation, backslash escapes, and real modalias/alias pairs.
 
 import "testing"
 
-func TestGlobMatch(t *testing.T) {
+func TestMatch(t *testing.T) {
 	cases := []struct {
 		pat, str string
 		want     bool
@@ -55,8 +55,41 @@ func TestGlobMatch(t *testing.T) {
 		{"usb:v*p*d*dc*dsc*dp*ic03isc*ip*in*", "usb:v046Dp0825d0011dc00dsc00dp00ic03isc00ip00in00", true},
 	}
 	for _, c := range cases {
-		if got := globMatch(c.pat, c.str); got != c.want {
-			t.Errorf("globMatch(%q, %q) = %v, want %v", c.pat, c.str, got, c.want)
+		if got := Match(c.pat, c.str); got != c.want {
+			t.Errorf("Match(%q, %q) = %v, want %v", c.pat, c.str, got, c.want)
+		}
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	for in, want := range map[string]string{
+		"crypto-crc32c":           "crypto_crc32c",
+		"blake2b-256":             "blake2b_256",
+		"pci:v*d*sv*sd*bc0[1-2]*": "pci:v*d*sv*sd*bc0[1-2]*", // a range inside a class is not a name
+		"a-[x-y]-b":               "a_[x-y]_b",
+		"[unclosed-":              "[unclosed-",
+	} {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMatchName(t *testing.T) {
+	for _, c := range []struct {
+		pat, name string
+		want      bool
+	}{
+		{"crypto-crc32c", "crypto_crc32c", true},
+		{"crypto_crc32c", "crypto-crc32c", true},
+		{"blake2b-256", "blake2b-256", true},
+		{"crypto-xts(aes)", "crypto-xts(aes)", true},
+		{"crypto-xts", "crypto-xts(aes)", false},
+		{"fs-ext4", "fs-ext3", false},
+		{"cpu:type:x86,ven*fam*mod*:feature:*0094*", "crc32c", false},
+	} {
+		if got := MatchName(c.pat, c.name); got != c.want {
+			t.Errorf("MatchName(%q, %q) = %v, want %v", c.pat, c.name, got, c.want)
 		}
 	}
 }

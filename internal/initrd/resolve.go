@@ -19,7 +19,9 @@ type Resolution struct {
 	Missing  []string        // names, and dependencies of names, that are neither a module nor builtin
 	Skipped  []Skipped       // directory-selected modules left out because the tree cannot load them
 	Firmware []string        // firmware file names the emitted modules declare (firmware= in .modinfo), sorted
-	Table    []modtab.Module // the emitted modules' key, path, depends=, softdep= and alias=, sorted by key
+	Table    []modtab.Module // the emitted modules' key, path, depends=, softdep= (resolved, see Resolve) and alias=, sorted by key
+	Load     []string        // the boot list (BootList): keys of emitted modules, in load order; set by Build
+	Unserved []string        // boot list names that neither an emitted module nor the kernel provides; set by Build
 }
 
 // Skipped is a directory-selected module that Resolve left out.
@@ -42,6 +44,15 @@ type Skipped struct {
 // module's dependency edges visited in sorted order. A pure function of
 // (entries, module graph), so a verifier on another machine reproduces it
 // from the same module files.
+//
+// A softdep= names a module or, often, an alias (ext4 asks for
+// crypto-crc32c, which crc32c_generic and crc32c_intel provide). The table
+// records it resolved: a name that is not the key of an emitted module and
+// that an emitted module serves under an alias becomes that module's key
+// (see BootList for the choice among several), unless the kernel has it built
+// in; any other name stays as given. So the init, which looks softdeps up by
+// key, loads what modprobe would have loaded. Softdeps pull nothing into the
+// archive: they are resolved against the emitted modules only.
 //
 // Directory selectors declare a broad set with cutouts: +dir:<subtree>
 // includes every module under it, -dir:<subtree> removes a subtree again and
@@ -107,13 +118,7 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 			m.Depends = append(m.Depends, kmod.Key(d))
 		}
 		sort.Strings(m.Depends)
-		pre, post := kmod.Softdep(elf)
-		for _, d := range pre {
-			m.SoftPre = append(m.SoftPre, kmod.Key(d))
-		}
-		for _, d := range post {
-			m.SoftPost = append(m.SoftPost, kmod.Key(d))
-		}
+		m.SoftPre, m.SoftPost = kmod.Softdep(elf) // raw names, resolved once the emitted set is known
 		info[key] = m
 		fw[key] = kmod.Values(elf, "firmware")
 		return m.Depends, nil
@@ -213,12 +218,139 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 			firmware[f] = true
 		}
 	}
+	look := newLookup(res.Table, tree)
+	for i := range res.Table {
+		m := &res.Table[i]
+		m.SoftPre = look.softdeps(m.Key, m.SoftPre)
+		m.SoftPost = look.softdeps(m.Key, m.SoftPost)
+	}
 	for f := range firmware {
 		res.Firmware = append(res.Firmware, f)
 	}
 	sort.Strings(res.Firmware)
 	sort.Slice(res.Table, func(i, j int) bool { return res.Table[i].Key < res.Table[j].Key })
 	return res, nil
+}
+
+// AlwaysLoad heads every boot list: wisp-init opens LUKS through
+// device-mapper, and no device asks for either module. (The init of 0.5.0 and
+// earlier loaded these two by name.)
+var AlwaysLoad = []string{"dm_mod", "dm_crypt"}
+
+// BootList resolves the boot list: the names of a manifest's [load] section,
+// after AlwaysLoad, to keys of emitted modules, in order and each once.
+// wisp-init loads them, with their dependencies and softdeps, before it
+// matches any device. A name is looked up as modprobe would look it up: the
+// emitted module of that key; else nothing, when the kernel has it built in
+// (by key, or by an alias of modules.builtin.modinfo); else an emitted module
+// that has it among its alias= patterns. Of several such modules one is
+// taken: a generic implementation before an architecture-specific one (a
+// path under kernel/arch/), then the lowest key, so the choice is a function
+// of the tree. The architecture-specific modules that need a CPU feature come
+// in by the coldplug where the CPU has it; the generic one works everywhere.
+// unserved lists the names nothing in the archive or the kernel provides, in
+// order; some always are (no module calls itself crypto-xts(aes); the kernel
+// builds that from the template), so whether the boot can work is not judged
+// here but by the builder's rules (cmd/wisp/preflight.go).
+func BootList(names []string, res *Resolution, tree *kmod.Tree) (load, unserved []string) {
+	look := newLookup(res.Table, tree)
+	seen := map[string]bool{}
+	for _, n := range names {
+		key, builtin := look.serve(n)
+		switch {
+		case key != "":
+			if !seen[key] {
+				seen[key] = true
+				load = append(load, key)
+			}
+		case !builtin:
+			unserved = append(unserved, n)
+		}
+	}
+	return load, unserved
+}
+
+// lookup finds what serves a module name or an alias among the emitted
+// modules and what the kernel has built in. Names and patterns are compared
+// as modprobe compares them: '-' and '_' are the same outside a [...] class.
+type lookup struct {
+	emitted        map[string]bool
+	builtin        map[string]bool
+	builtinAliases []string   // normalized patterns
+	byPref         []provider // emitted modules, generic first, then by key
+}
+
+type provider struct {
+	key      string
+	patterns []string // normalized alias= patterns
+}
+
+func newLookup(table []modtab.Module, tree *kmod.Tree) *lookup {
+	l := &lookup{emitted: map[string]bool{}, builtin: tree.Builtin}
+	for _, p := range tree.BuiltinAliases {
+		l.builtinAliases = append(l.builtinAliases, modtab.Normalize(p))
+	}
+	for _, m := range table {
+		l.emitted[m.Key] = true
+		p := provider{key: m.Key}
+		for _, a := range m.Aliases {
+			p.patterns = append(p.patterns, modtab.Normalize(a))
+		}
+		l.byPref = append(l.byPref, p)
+	}
+	arch := map[string]bool{}
+	for _, m := range table {
+		arch[m.Key] = strings.HasPrefix(m.Path, "kernel/arch/")
+	}
+	sort.SliceStable(l.byPref, func(i, j int) bool {
+		a, b := l.byPref[i].key, l.byPref[j].key
+		if arch[a] != arch[b] {
+			return !arch[a]
+		}
+		return a < b
+	})
+	return l
+}
+
+// serve returns the key of the emitted module that serves name, or "" with
+// builtin set when the kernel has it built in, or "" when nothing serves it.
+func (l *lookup) serve(name string) (key string, builtin bool) {
+	k := kmod.Key(name)
+	if l.emitted[k] {
+		return k, false
+	}
+	if l.builtin[k] {
+		return "", true
+	}
+	n := modtab.Normalize(name)
+	for _, p := range l.builtinAliases {
+		if modtab.Match(p, n) {
+			return "", true
+		}
+	}
+	for _, p := range l.byPref {
+		for _, pat := range p.patterns {
+			if modtab.Match(pat, n) {
+				return p.key, false
+			}
+		}
+	}
+	return "", false
+}
+
+// softdeps resolves the softdep names of module self (see Resolve).
+func (l *lookup) softdeps(self string, names []string) []string {
+	var out []string
+	for _, n := range names {
+		k := kmod.Key(n)
+		if !l.emitted[k] && !l.builtin[k] {
+			if p, _ := l.serve(n); p != "" && p != self {
+				k = p
+			}
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 func underAny(relpath string, prefixes []string) bool {

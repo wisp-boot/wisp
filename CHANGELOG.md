@@ -1,5 +1,62 @@
 # Changelog
 
+## Unreleased
+
+- Debian 12 and 13. The builder works on Debian's kernel trees as the package unpacks them
+  (`/usr/lib/modules` on Debian 13, no `modules.dep`, which wisp never read; uncompressed modules on
+  12, xz on 13), and the package installs with Debian's dpkg and apt, as an upgrade from 0.5.0
+  too. On a Debian kernel ext4, xts, ecb and crc32c are modules, so 0.5.0 refused to build there
+  (its rule that the root file system's driver be built in), and an archive built by hand halted at
+  the mount. The guided encrypted installation of Debian 12.15 and 13.8 (LUKS2 with
+  `aes-xts-plain64` and argon2id, LVM, ext4) was installed, switched to wisp, rebooted and given a
+  new kernel in QEMU; the kernel hook built once, `wisp check` found nothing.
+- **wisp-init changed.** It loads the boot list from the module table before the coldplug, where it
+  loaded dm_mod and dm_crypt by name until now; the rest is as before. The boot list is what the way
+  to the root needs and no device asks for: dm_mod and dm_crypt, the modules of the LUKS cipher's
+  algorithms, the root file system's driver. The kernel would request these from a modprobe the
+  initramfs does not have. The builder names them in the manifest's new `[load]` section, as the
+  kernel would ask for them (`crypto-xts(aes)`, `crypto-xts`, `crypto-ecb(aes)`, `crypto-ecb`,
+  `crypto-aes`, `fs-ext4`), and the build resolves each name to a module of the archive by its
+  `alias=` patterns, or to nothing where the kernel has it built in (`modules.builtin.modinfo`);
+  of several modules the generic one, not the one for a CPU feature. wisp-init prints the list.
+  The alias matcher moved from cmd/wisp-init to internal/modtab, unchanged, so that the builder
+  matches with the same semantics.
+- With the boot list an xfs or btrfs root boots on Ubuntu's kernels, where their drivers are
+  modules (0.5.0 refused them), and ext4 boots on Debian's. dm-crypt with `aes-xts-plain64` no
+  longer depends on the coldplug having loaded aesni_intel for the CPU: on a CPU without AES-NI
+  the kernel builds xts(aes) from the xts and ecb templates that the boot list brings. Shown in
+  QEMU with Debian's 6.1 and 6.12 kernels on a CPU with and one without the aes and sse4.2 flags,
+  and with Ubuntu's 7.0 kernel on ext4, xfs and btrfs roots.
+- The module table is format 2: `load` records after the module records, in load order, each
+  naming a module record. A softdep that names an alias is recorded as the module that serves it,
+  resolved the same way: ext4 and jbd2 ask for `crypto-crc32c`, which until now matched no module
+  key and was skipped. On Debian's kernels, where crc32c is a module, ext4's metadata checksums
+  would have depended on the coldplug loading crc32c_intel for a CPU with SSE4.2; now
+  crc32c_generic comes first. The module vector gained crc32c_generic and crc32c-intel, a softdep
+  by alias, a `modules.builtin.modinfo` and a `[load]` section, so its bytes changed. An archive of
+  0.5.0 keeps its init and table; the upgrade rebuilds every kernel's.
+- The manifest is format 2, for the `[load]` section: wisp 0.5.0 refuses a manifest of 0.6.0 by its
+  number, not by the section it does not know. A format 1 manifest is read as format 2 without
+  `[load]` and written back as format 2; `[load]` in a format 1 manifest is refused.
+- `wisp build` refuses a root file system whose driver is neither built in nor in the boot list,
+  and a LUKS cipher of which one algorithm dm-crypt allocates can be had neither from the kernel
+  nor from the boot list: the algorithm itself, or its template with the inner algorithms
+  (cmd/wisp/cipher.go models dm-crypt's cipher specifications, `capi:` included, and the templates
+  a dm-crypt cipher can name). The cipher rule is skipped for a tree without
+  `modules.builtin.modinfo`. The LUKS table leaves out keyslots whose area is not `aes-xts-plain64`
+  (wisp-init decrypts keyslots itself, with AES-XTS only; cryptsetup's default), which until now
+  halted the boot when the init tried one; a header without a keyslot the init can decrypt is
+  refused, and so are segments with integrity protection (`cryptsetup --integrity`, which needs
+  dm-integrity).
+- `make matrix` covers Debian: the newest kernel of every series of bookworm and trixie (flavour
+  amd64), fetched through private apt roots with the indexes checked against Debian's archive
+  keyring, which comes as Ubuntu's debian-archive-keyring package through the Ubuntu-verified root.
+  The rules are now checked for LUKS2 with `aes-xts-plain64` and ext4 against the archive's boot
+  list, and xfs and btrfs must be in the archive or built in. On 2026-12-27: 18 Ubuntu kernels
+  from 5.15 to 7.0 in 27 trees and 3 Debian kernels (6.1 and 6.12 on bookworm, 6.12 on trixie),
+  30 trees, none failed. The cloud-amd64 flavour fails the hardware part on purpose (no USB, no
+  AHCI) and is left out by default.
+
 ## 0.5.0 (2026-12-18)
 
 - `wisp check`: every installed kernel's initramfs is built again, in memory, and compared entry

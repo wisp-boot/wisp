@@ -15,16 +15,22 @@ when the builder placed one (see
 .BR wisp.conf (5)),
 so the passphrase is typed in the system's layout.
 .IP 2. 4
-Coldplug: read every
+Load the boot list from the module table, each module with its dependencies
+and softdeps: what the builder found that the way to the root needs and no
+device asks for (dm_mod and dm_crypt, the modules of the LUKS cipher's
+algorithms, the root file system's driver), and that the kernel would request
+from a modprobe the initramfs does not have. The init prints the list. Then
+coldplug: read every
 .I modalias
 under /sys/devices, match it against the alias patterns of the modules in the
 archive (the kernel's own fnmatch semantics), load the matches with their
 dependencies, and repeat until a round loads nothing new, because a bus driver
 makes its children appear. If the LUKS container has not appeared, every
 storage module in the archive is loaded; if no input device exists, every HID
-and input module. Patterns and dependencies come from the module table
+and input module. The boot list, the patterns and the dependencies come from
+the module table
 .I modules.wisp
-the builder placed next to the modules; the init opens no module file, the
+(format 2) the builder placed next to the modules; the init opens no module file, the
 kernel decompresses it in finit_module.
 .IP 3. 4
 Wait for the LUKS2 container with the configured UUID, up to 30 seconds.
@@ -65,16 +71,15 @@ prepended as an uncompressed early cpio (unless
 No shell, no network, no splash screen, no resume from hibernation, no file
 system check.
 .SH SUPPORTED LAYOUTS
-LUKS2 (aes-xts, SHA-2 or SHA-3 hashes) holding either the root file system
-directly or one linear logical volume; a root file system without LUKS on a
-plain partition; ext4, xfs and single-device btrfs mounted without options
-(the default subvolume). The driver of the root file system has to be built
-into the kernel: the init loads modules for the hardware it finds and no
-file system module, and
+LUKS2 (keyslots aes-xts-plain64, SHA-1, SHA-2 or SHA-3 hashes; the segment
+cipher one that dm-crypt takes) holding either the root file system directly
+or one linear logical volume; a root file system without LUKS on a plain
+partition; ext4, xfs and single-device btrfs mounted without options (the
+default subvolume). The driver of the root file system, and the algorithms
+of the segment cipher, are built into the kernel or modules of the boot list;
 .BR wisp (8)
-refuses to build for a kernel that has the driver as a module. With Ubuntu's
-kernels that leaves ext4. Not supported: LUKS1, software RAID, multi-device
-btrfs, a btrfs root that needs
+refuses to build otherwise. Not supported: LUKS1, LUKS2 with integrity
+protection, software RAID, multi-device btrfs, a btrfs root that needs
 .B subvol=
 (there are no root mount options), LUKS on a logical volume, LVM without LUKS,
 striped, thin or RAID logical volumes.

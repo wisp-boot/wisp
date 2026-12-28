@@ -58,7 +58,15 @@ The root file system. Taken from the running system when absent.
 .TP
 .BI rootfstype " = " type
 Optional; the type is otherwise probed from the superblock (ext4, xfs, btrfs).
-The driver has to be built into the kernel.
+The builder puts the driver
+.RB ( fs\- type )
+in the boot list, see
+.BR wisp (8);
+it has to be built into the kernel or a module of the archive. Without
+.B root
+and
+.B rootfstype
+the type is the one the running system has mounted.
 .TP
 .BI keymap " = system | none | " layout [: variant ]
 The console keyboard layout for the passphrase and provider prompts.
@@ -131,7 +139,11 @@ modules, 53 MB compressed, plus the firmware the selected modules name
 (about 17 MB) on an Ubuntu kernel. Nothing is detected from the running machine.
 .PP
 Modules are loaded at boot only when their alias matches present hardware, so
-declaring many costs archive size, not boot time.
+declaring many costs archive size, not boot time. The exception is the boot
+list, which the builder derives from the LUKS cipher and the root file system
+(see
+.BR wisp (8));
+its modules have to be in the selection.
 .SS /etc/modprobe.d
 The
 .B blacklist

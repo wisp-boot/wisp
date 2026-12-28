@@ -6,10 +6,15 @@ package main
 //
 //  1. module table              lib/modules/<version>/modules.wisp, written by the builder from
 //                               the modules' .modinfo (modtab): key, path, depends=, softdep=,
-//                               alias= patterns, and the kernel's builtin list. The init never
-//                               opens a module file itself; finit_module hands the compressed
-//                               file to the kernel.
-//  2. always load               dm_mod and dm_crypt (LUKS) with their depends=, dependency-first
+//                               alias= patterns, the kernel's builtin list and the boot list.
+//                               The init never opens a module file itself; finit_module hands
+//                               the compressed file to the kernel.
+//  2. boot list                 what no device asks for and the way to the root needs, as the
+//                               builder resolved it: dm_mod and dm_crypt, the modules of the
+//                               cipher's algorithms, the root file system's driver. Each with
+//                               its depends= and softdeps, dependency-first, in the table's order.
+//                               The kernel would request these from a modprobe the initramfs
+//                               does not have.
 //  3. coldplug rounds           read every modalias under /sys/devices, match it against all
 //                               alias patterns with fnmatch semantics, load the hits (+ depends=).
 //                               Then scan /sys again: loading a bus driver (xhci) makes its
@@ -19,8 +24,8 @@ package main
 //                               storage subtrees; if no input device exists, load the HID and input
 //                               subtrees. Then one more matching round for the children.
 //
-// The matcher is a faithful port of the kernel's own glob_match (lib/glob.c,
-// GPL-2.0-only), because the kernel uses exactly those semantics when it
+// The matcher is modtab.Match, a faithful port of the kernel's own glob_match
+// (lib/glob.c), because the kernel uses exactly those semantics when it
 // matches a modalias against a driver's alias patterns.
 
 import (
@@ -64,6 +69,7 @@ type modTree struct {
 	Dir       string                    // /lib/modules/<version>
 	Index     map[string]string         // key -> path relative to Dir
 	Builtin   map[string]bool           // keys compiled into the kernel (no file)
+	Boot      []string                  // the boot list: keys, in load order
 	info      map[string]*modtab.Module // key -> record
 	params    map[string]string         // module key -> parameters from the kernel command line
 	blacklist map[string]bool           // keys never loaded on an alias match (/etc/wisp/modules.blacklist)
@@ -96,6 +102,7 @@ func newModTree(con *Console) *modTree {
 	for _, k := range tab.Builtin {
 		t.Builtin[k] = true
 	}
+	t.Boot = tab.Load
 	if b, err := os.ReadFile(blacklistPath); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -229,7 +236,7 @@ func (t *modTree) matchRound(con *Console, aliases []aliasEntry, loaded map[stri
 	n := 0
 	for _, ma := range scanModaliases() {
 		for _, ae := range aliases {
-			if !loaded[ae.key] && !t.blacklist[ae.key] && globMatch(ae.pattern, ma) {
+			if !loaded[ae.key] && !t.blacklist[ae.key] && modtab.Match(ae.pattern, ma) {
 				n += t.load(con, ae.key, loaded)
 			}
 		}
@@ -249,8 +256,11 @@ func coldplug(con *Console, c config) {
 		return
 	}
 	loaded := map[string]bool{}
-	for _, k := range []string{"dm_mod", "dm_crypt"} {
+	for _, k := range t.Boot {
 		t.load(con, k, loaded)
+	}
+	if len(t.Boot) > 0 {
+		con.Say("wisp-init: boot list: %s", strings.Join(t.Boot, " "))
 	}
 	aliases := t.aliasTable()
 	for round := 0; round < 16; round++ {
@@ -285,112 +295,5 @@ func coldplug(con *Console, c config) {
 	if fallback {
 		time.Sleep(500 * time.Millisecond)
 		t.matchRound(con, aliases, loaded)
-	}
-}
-
-// globMatch matches str against an fnmatch-style pattern: '*' (any run),
-// '?' (one character), '[...]' with ranges and '!'/'^' negation, '\' escapes.
-// A '[' without a closing ']' is a literal. Port of the Linux kernel's
-// lib/glob.c glob_match; reads beyond the end yield 0, which stands in for the
-// NUL terminator of the C strings.
-func globMatch(pat, str string) bool {
-	at := func(s string, i int) byte {
-		if i >= 0 && i < len(s) {
-			return s[i]
-		}
-		return 0
-	}
-	si, pi := 0, 0
-	backPat, backStr := -1, -1
-	for {
-		c := at(str, si)
-		si++
-		d := at(pat, pi)
-		pi++
-
-		literal := false
-		backtrack := false
-
-		switch d {
-		case '?':
-			if c == 0 {
-				return false
-			}
-		case '*':
-			if at(pat, pi) == 0 {
-				return true
-			}
-			backPat = pi
-			si--
-			backStr = si
-		case '[':
-			if c == 0 {
-				return false
-			}
-			inverted := at(pat, pi) == '!' || at(pat, pi) == '^'
-			cls := pi
-			if inverted {
-				cls++
-			}
-			a := at(pat, cls)
-			cls++
-			match := false
-			malformed := false
-			for {
-				if a == 0 {
-					malformed = true
-					break
-				}
-				b := a
-				if at(pat, cls) == '-' && at(pat, cls+1) != ']' {
-					b = at(pat, cls+1)
-					if b == 0 {
-						malformed = true
-						break
-					}
-					cls += 2
-				}
-				if a <= c && c <= b {
-					match = true
-				}
-				a = at(pat, cls)
-				cls++
-				if a == ']' {
-					break
-				}
-			}
-			switch {
-			case malformed:
-				literal = true
-			case match == inverted:
-				backtrack = true
-			default:
-				pi = cls
-			}
-		case '\\':
-			d = at(pat, pi)
-			pi++
-			literal = true
-		default:
-			literal = true
-		}
-
-		if literal {
-			if c == d {
-				if d == 0 {
-					return true
-				}
-			} else {
-				backtrack = true
-			}
-		}
-		if backtrack {
-			if c == 0 || backPat < 0 {
-				return false
-			}
-			pi = backPat
-			backStr++
-			si = backStr
-		}
 	}
 }

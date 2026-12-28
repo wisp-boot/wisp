@@ -2,20 +2,32 @@
 
 // Package modtab is the module table an initrd carries at
 // lib/modules/<version>/modules.wisp: for every module in the archive its
-// key, path, depends=, softdep= and alias= patterns, plus the keys compiled
-// into the kernel. The builder derives it from the modules' own .modinfo
-// (internal/kmod) and places it in the archive, measured with everything
-// else; the init reads this one text file and never opens a module before
-// finit_module, so it needs no ELF reader and no decompressor.
+// key, path, depends=, softdep= and alias= patterns, the keys compiled into
+// the kernel, and the boot list. The builder derives it from the modules' own
+// .modinfo (internal/kmod) and places it in the archive, measured with
+// everything else; the init reads this one text file and never opens a
+// module before finit_module, so it needs no ELF reader and no decompressor.
 //
-// Format, one record per line, tab-separated, keys sorted:
+// Format, one record per line, tab-separated:
 //
-//	wisp-modules 1
+//	wisp-modules 2
 //	builtin	<key>
 //	module	<key>	<relpath>	<depends,…>	<softdep pre,…>	<softdep post,…>	<alias> <alias> …
+//	load	<key>
+//
+// builtin records come first, sorted; module records next, sorted by key;
+// load records last, in the order wisp-init loads them before it matches any
+// device: the boot list, what the way to the root file system needs and no
+// device asks for (device-mapper, the cipher's algorithms, the root file
+// system's driver). A load record names a module record, once. A softdep
+// name is the key of a module in the table where the builder could resolve
+// the name the module gave (often an alias, such as crypto-crc32c), and the
+// name as given otherwise.
 //
 // Keys and paths contain neither tabs nor commas; alias patterns contain no
-// whitespace. A reader refuses any other format number.
+// whitespace. A reader refuses any other format number. Format 1 (wisp 0.3.0
+// to 0.5.0) had no load records; the init of those versions loaded dm_mod
+// and dm_crypt by name instead.
 package modtab
 
 import (
@@ -27,7 +39,7 @@ import (
 )
 
 // Format is the table format this package writes and reads.
-const Format = 1
+const Format = 2
 
 // Name is the table's file name inside lib/modules/<version>/.
 const Name = "modules.wisp"
@@ -46,6 +58,7 @@ type Module struct {
 type Table struct {
 	Modules []Module // sorted by Key
 	Builtin []string // sorted keys compiled into the kernel
+	Load    []string // the boot list: keys of Modules, in load order
 }
 
 // Key returns the canonical module key of a path or name: the basename
@@ -78,6 +91,9 @@ func (t *Table) Marshal() []byte {
 			strings.Join(deps, ","), strings.Join(m.SoftPre, ","), strings.Join(m.SoftPost, ","),
 			strings.Join(m.Aliases, " "))
 	}
+	for _, k := range t.Load {
+		fmt.Fprintf(&b, "load\t%s\n", k)
+	}
 	return b.Bytes()
 }
 
@@ -102,6 +118,7 @@ func Parse(data []byte) (*Table, error) {
 		}
 		return strings.Split(s, ",")
 	}
+	modules, load := map[string]bool{}, map[string]bool{}
 	for i, line := range lines[1:] {
 		f := strings.Split(line, "\t")
 		switch {
@@ -113,6 +130,13 @@ func Parse(data []byte) (*Table, error) {
 				Depends: split(f[3]), SoftPre: split(f[4]), SoftPost: split(f[5]),
 				Aliases: strings.Fields(f[6]),
 			})
+			modules[f[1]] = true
+		case f[0] == "load" && len(f) == 2 && f[1] != "":
+			if !modules[f[1]] || load[f[1]] {
+				return nil, fmt.Errorf("modules table: line %d: load %s names no module record before it, or names it twice", i+2, f[1])
+			}
+			load[f[1]] = true
+			t.Load = append(t.Load, f[1])
 		default:
 			return nil, fmt.Errorf("modules table: line %d: malformed record", i+2)
 		}

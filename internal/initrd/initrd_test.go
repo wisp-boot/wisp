@@ -164,7 +164,7 @@ func TestWalkTreeMatchesInMemory(t *testing.T) {
 }
 
 func TestManifestRoundTrip(t *testing.T) {
-	text := "# comment\nformat = 1\nkernel = 6.1.0-test\nsource_epoch = 7\n\n[modules]\nnvme\n+dir:kernel/fs\n-dir:kernel/fs/nfs\n\n[cmdline]\nroot=/dev/mapper/root quiet # not a comment\n\n[files]\n/init = init\n/lib64 = link:usr/lib64\n"
+	text := "# comment\nformat = 2\nkernel = 6.1.0-test\nsource_epoch = 7\n\n[modules]\nnvme\n+dir:kernel/fs\n-dir:kernel/fs/nfs\n\n[cmdline]\nroot=/dev/mapper/root quiet # not a comment\n\n[files]\n/init = init\n/lib64 = link:usr/lib64\n"
 	m, err := ParseManifestString(text, "/x")
 	if err != nil {
 		t.Fatal(err)
@@ -182,10 +182,10 @@ func TestManifestRoundTrip(t *testing.T) {
 	if again.String() != m.String() {
 		t.Fatalf("round trip differs:\n%s\n%s", m.String(), again.String())
 	}
-	if _, err := ParseManifestString("format = 1\n[modules]\nx\n", "/x"); err == nil {
+	if _, err := ParseManifestString("format = 2\n[modules]\nx\n", "/x"); err == nil {
 		t.Fatal("missing kernel accepted")
 	}
-	if !strings.HasPrefix(m.String(), "format        = 1\n") {
+	if !strings.HasPrefix(m.String(), "format        = 2\n") {
 		t.Fatalf("the rendered manifest does not start with the format line:\n%s", m.String())
 	}
 }
@@ -194,18 +194,19 @@ func TestManifestRoundTrip(t *testing.T) {
 // different archive from it.
 func TestManifestFormat(t *testing.T) {
 	for _, c := range []struct{ name, text, want string }{
-		{"no format line", "kernel = x\n", "starts with `format = 1`"},
-		{"empty", "# only a comment\n\n", "starts with `format = 1`"},
-		{"format not first", "kernel = x\nformat = 1\n", "starts with `format = 1`"},
-		{"section first", "[modules]\nx\n", "starts with `format = 1`"},
-		{"newer format", "format = 2\nkernel = x\nprovider = tpm 0.2.0\n", "manifest format 2, this wisp reads format 1"},
+		{"no format line", "kernel = x\n", "starts with `format = 2`"},
+		{"empty", "# only a comment\n\n", "starts with `format = 2`"},
+		{"format not first", "kernel = x\nformat = 2\n", "starts with `format = 2`"},
+		{"section first", "[modules]\nx\n", "starts with `format = 2`"},
+		{"newer format", "format = 3\nkernel = x\nprovider = tpm 0.2.0\n", "manifest format 3, this wisp reads formats 1 and 2"},
+		{"[load] in format 1", "format = 1\nkernel = x\n[load]\nfs-ext4\n", "line 3: [load] is format 2, this manifest says format 1"},
 		{"format zero", "format = 0\nkernel = x\n", "manifest format 0"},
 		{"format not a number", "format = one\nkernel = x\n", "format \"one\""},
-		{"format twice", "format = 1\nkernel = x\nformat = 1\n", "appears once"},
-		{"unknown key", "format = 1\nkernel = x\nprovider = tpm 0.2.0\n", "line 3: unknown key \"provider\""},
-		{"misspelt key", "format = 1\nkernel = x\nfirmwares = modules\n", "unknown key \"firmwares\""},
-		{"line without =", "format = 1\nkernel = x\nnvme\n", "line 3: line without '='"},
-		{"unknown section", "format = 1\nkernel = x\n[debs]\na=1\n", "unknown section [debs]"},
+		{"format twice", "format = 2\nkernel = x\nformat = 2\n", "appears once"},
+		{"unknown key", "format = 2\nkernel = x\nprovider = tpm 0.2.0\n", "line 3: unknown key \"provider\""},
+		{"misspelt key", "format = 2\nkernel = x\nfirmwares = modules\n", "unknown key \"firmwares\""},
+		{"line without =", "format = 2\nkernel = x\nnvme\n", "line 3: line without '='"},
+		{"unknown section", "format = 2\nkernel = x\n[debs]\na=1\n", "unknown section [debs]"},
 	} {
 		_, err := ParseManifestString(c.text, "/x")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -213,8 +214,14 @@ func TestManifestFormat(t *testing.T) {
 		}
 	}
 	// comments and blank lines may precede the format line
-	if _, err := ParseManifestString("\n# built by hand\n\nformat = 1\nkernel = x\n", "/x"); err != nil {
+	if _, err := ParseManifestString("\n# built by hand\n\nformat = 2\nkernel = x\n", "/x"); err != nil {
 		t.Errorf("comments before the format line: %v", err)
+	}
+	// format 1, the manifest of 0.5.0 and earlier, is format 2 without [load];
+	// it is written back as format 2
+	m, err := ParseManifestString("format = 1\nkernel = x\n[modules]\nnvme\n", "/x")
+	if err != nil || len(m.Load) != 0 || !strings.HasPrefix(m.String(), "format        = 2\n") {
+		t.Errorf("format 1: %v %+v", err, m)
 	}
 }
 
@@ -301,7 +308,7 @@ func TestResolveSelectorsAndBuild(t *testing.T) {
 
 	initPath := filepath.Join(root, "init")
 	os.WriteFile(initPath, []byte("#!/bin/sh\n"), 0o755)
-	m, err := ParseManifestString("format = 1\nkernel = "+ver+"\n[modules]\next4\n[files]\n/init = init\n/lib64 = link:usr/lib64\n", root)
+	m, err := ParseManifestString("format = 2\nkernel = "+ver+"\n[modules]\next4\n[files]\n/init = init\n/lib64 = link:usr/lib64\n", root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +325,7 @@ func TestResolveSelectorsAndBuild(t *testing.T) {
 	}
 	// the module table: exactly the emitted modules, their .modinfo as the init
 	// needs it, and the kernel's builtin list (modtab)
-	wantTable := "wisp-modules 1\n" +
+	wantTable := "wisp-modules 2\n" +
 		"builtin\tbuiltin_thing\n" +
 		"module\tbase\tkernel/drivers/base.ko\t\t\t\t\n" +
 		"module\text4\tkernel/fs/ext4.ko\tmid\t\t\tfs-ext4 fs-ext3\n" +
@@ -402,7 +409,7 @@ func TestResolveLeavesOutWhatTheTreeCannotLoad(t *testing.T) {
 
 	os.WriteFile(filepath.Join(root, "init"), []byte("#!/bin/sh\n"), 0o755)
 	manifest := func(entry string) *Manifest {
-		m, err := ParseManifestString("format = 1\nkernel = "+ver+"\n[modules]\n"+entry+"\n[files]\n/init = init\n", root)
+		m, err := ParseManifestString("format = 2\nkernel = "+ver+"\n[modules]\n"+entry+"\n[files]\n/init = init\n", root)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -457,7 +464,7 @@ func TestFirmwarePlacement(t *testing.T) {
 	defer func() { FirmwareRoot = old }()
 
 	os.WriteFile(filepath.Join(root, "init"), []byte("#!/bin/sh\n"), 0o755)
-	m, err := ParseManifestString("format = 1\nkernel = "+ver+"\nfirmware = modules\n[modules]\ngpu\n[files]\n/init = init\n", root)
+	m, err := ParseManifestString("format = 2\nkernel = "+ver+"\nfirmware = modules\n[modules]\ngpu\n[files]\n/init = init\n", root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +505,7 @@ func TestFirmwarePlacement(t *testing.T) {
 		t.Fatal("file duplicated under the directory symlink instead of shared")
 	}
 	// without the firmware key nothing is placed
-	m2, _ := ParseManifestString("format = 1\nkernel = "+ver+"\n[modules]\ngpu\n[files]\n/init = init\n", root)
+	m2, _ := ParseManifestString("format = 2\nkernel = "+ver+"\n[modules]\ngpu\n[files]\n/init = init\n", root)
 	r3, err := Build(m2, root)
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +513,7 @@ func TestFirmwarePlacement(t *testing.T) {
 	if r3.FirmwareFiles != 0 || len(r3.Cpio) >= len(r1.Cpio) {
 		t.Fatal("firmware placed without the key")
 	}
-	if _, err := ParseManifestString("format = 1\nkernel = x\nfirmware = maybe\n", root); err == nil {
+	if _, err := ParseManifestString("format = 2\nkernel = x\nfirmware = maybe\n", root); err == nil {
 		t.Fatal("bad firmware value accepted")
 	}
 }
@@ -538,7 +545,7 @@ func TestMicrocodeCpio(t *testing.T) {
 	if n, _ := MicrocodeCpio(t.TempDir(), 0); n != nil {
 		t.Fatal("expected nil without microcode directories")
 	}
-	if _, err := ParseManifestString("format = 1\nkernel = x\nmicrocode = some\n", root); err == nil {
+	if _, err := ParseManifestString("format = 2\nkernel = x\nmicrocode = some\n", root); err == nil {
 		t.Fatal("bad microcode value accepted")
 	}
 }
@@ -599,4 +606,89 @@ func TestNewcFieldLimit(t *testing.T) {
 		}
 	}()
 	WriteCpio([]Entry{{Name: "x", Mode: modeFile | 0o644, Data: make([]byte, 9)}}, 0)
+}
+
+// The boot list and the softdeps: names resolved as modprobe would look them
+// up, against the emitted modules and the kernel's built-in list. The tree is
+// shaped like Debian's 6.1 kernel: xts, ecb, ext4 and crc32c are modules, the
+// generic AES and SHA-256 are built in, and two modules (one generic, one for
+// a CPU feature) serve crypto-crc32c.
+func TestBootListAndSoftdeps(t *testing.T) {
+	root := t.TempDir()
+	const ver = "9.9.9-test"
+	mod := filepath.Join(root, ver)
+	mk := func(rp, deps string, extra ...string) { makeKo(t, filepath.Join(mod, rp), deps, extra...) }
+	mk("kernel/drivers/md/dm-mod.ko", "")
+	mk("kernel/drivers/md/dm-crypt.ko", "dm-mod")
+	mk("kernel/crypto/xts.ko", "", "alias=crypto-xts", "alias=xts", "softdep=pre: ecb")
+	mk("kernel/crypto/ecb.ko", "", "alias=crypto-ecb", "alias=ecb")
+	mk("kernel/crypto/crypto_simd.ko", "")
+	mk("kernel/arch/x86/crypto/aesni-intel.ko", "crypto_simd", "alias=crypto-aes", "alias=aes", "alias=cpu:type:x86,ven*fam*mod*:feature:*0099*")
+	mk("kernel/crypto/crc32c_generic.ko", "", "alias=crypto-crc32c", "alias=crc32c")
+	mk("kernel/arch/x86/crypto/crc32c-intel.ko", "", "alias=crypto-crc32c", "alias=crc32c", "alias=cpu:type:x86,ven*fam*mod*:feature:*0094*")
+	mk("kernel/crypto/blake2b_generic.ko", "", "alias=crypto-blake2b-256", "alias=blake2b-256")
+	mk("kernel/lib/libcrc32c.ko", "", "softdep=pre: crc32c")
+	mk("kernel/fs/jbd2/jbd2.ko", "", "softdep=pre: crypto-crc32c")
+	mk("kernel/fs/ext4/ext4.ko", "jbd2", "alias=fs-ext4", "alias=fs-ext3", "softdep=pre: crypto-crc32c")
+	mk("kernel/fs/btrfs/btrfs.ko", "libcrc32c", "alias=fs-btrfs", "softdep=pre: blake2b-256 pre: sha256 pre: crypto-crc32c post: nosuch-thing")
+	os.WriteFile(filepath.Join(mod, "modules.builtin"), []byte("kernel/crypto/aes_generic.ko\nkernel/crypto/sha256_generic.ko\n"), 0o644)
+	builtinInfo := "aes_generic.alias=crypto-aes\x00aes_generic.alias=aes\x00sha256_generic.alias=crypto-sha256\x00sha256_generic.alias=sha256\x00"
+	os.WriteFile(filepath.Join(mod, "modules.builtin.modinfo"), []byte(builtinInfo), 0o644)
+	os.WriteFile(filepath.Join(root, "init"), []byte("#!/bin/sh\n"), 0o755)
+
+	const load = "crypto-xts(aes)\ncrypto-xts\ncrypto-ecb(aes)\ncrypto-ecb\ncrypto-aes\nfs-ext4\n"
+	m, err := ParseManifestString("format = 2\nkernel = "+ver+"\n[modules]\n+dir:kernel\n[load]\n"+load+"[files]\n/init = init\n", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m.Load, strings.Fields(load)) || !strings.Contains(m.String(), "\n[load]\n"+load) {
+		t.Fatalf("[load] read as %q, written as\n%s", m.Load, m.String())
+	}
+	built, err := Build(m, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := built.Resolution
+	soft := map[string][2][]string{}
+	for _, x := range res.Table {
+		soft[x.Key] = [2][]string{x.SoftPre, x.SoftPost}
+	}
+	for key, want := range map[string][2][]string{
+		"ext4":      {{"crc32c_generic"}, nil}, // an alias, served by the generic module before the CPU-specific one
+		"jbd2":      {{"crc32c_generic"}, nil},
+		"libcrc32c": {{"crc32c_generic"}, nil},
+		"xts":       {{"ecb"}, nil},                                                      // a module key stays
+		"btrfs":     {{"blake2b_generic", "sha256", "crc32c_generic"}, {"nosuch_thing"}}, // built in or unknown: as given
+	} {
+		if !reflect.DeepEqual(soft[key], want) {
+			t.Errorf("%s softdeps %q, want %q", key, soft[key], want)
+		}
+	}
+	// dm_mod and dm_crypt first; crypto-aes is built in, so not aesni_intel;
+	// nothing calls itself crypto-xts(aes) or crypto-ecb(aes)
+	if want := []string{"dm_mod", "dm_crypt", "xts", "ecb", "ext4"}; !reflect.DeepEqual(res.Load, want) {
+		t.Errorf("boot list %q, want %q", res.Load, want)
+	}
+	if want := []string{"crypto-xts(aes)", "crypto-ecb(aes)"}; !reflect.DeepEqual(res.Unserved, want) {
+		t.Errorf("unserved %q, want %q", res.Unserved, want)
+	}
+	var table []byte
+	for _, x := range readCpio(t, built.Cpio) {
+		if x.name == "lib/modules/"+ver+"/"+modtab.Name {
+			table = x.data
+		}
+	}
+	if !bytes.HasSuffix(table, []byte("\nload\tdm_mod\nload\tdm_crypt\nload\txts\nload\tecb\nload\text4\n")) {
+		t.Errorf("%s does not end in the boot list:\n%s", modtab.Name, table)
+	}
+	if tab, err := modtab.Parse(table); err != nil || !reflect.DeepEqual(tab.Load, res.Load) {
+		t.Errorf("the table does not read back: %v %+v", err, tab)
+	}
+
+	// without modules.builtin.modinfo, what is built in is known by key only:
+	// crypto-aes then goes to the one module that serves it
+	os.Remove(filepath.Join(mod, "modules.builtin.modinfo"))
+	if r, _ := Build(m, root); !reflect.DeepEqual(r.Resolution.Load, []string{"dm_mod", "dm_crypt", "xts", "ecb", "aesni_intel", "ext4"}) {
+		t.Errorf("without modules.builtin.modinfo: boot list %q", r.Resolution.Load)
+	}
 }

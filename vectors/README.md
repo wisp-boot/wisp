@@ -5,8 +5,10 @@ algorithms in this repository, in whatever language, must reproduce these bytes 
 The Go tests read them (`go test ./...`); a port in another language is done when it
 passes the same files.
 
-Regenerate with `go test ./internal/... -update` (needs objcopy and cryptsetup); commit
-the result only when the format itself changed deliberately, and say so in CHANGELOG.md.
+Regenerate with `go test ./internal/initrd -update` (needs objcopy) or
+`go test ./internal/luks -update` (needs cryptsetup; it formats a new container with random keys
+and salts, so every LUKS file changes); commit the result only when the format itself changed
+deliberately, and say so in CHANGELOG.md.
 
 ## cpio/
 
@@ -19,13 +21,19 @@ digest with the mtime pinned to 1700000000 (a control: the epoch must change the
 
 `9.9.9-test/` is a synthetic `/lib/modules/<version>` tree of tiny ELF64 modules whose
 `.modinfo` carries `depends=` and `name=`, some also `alias=` and `softdep=` (built with
-objcopy), plus `modules.builtin`.
-`manifest` (format 1, stated on its first line; a reader refuses any other number and any key or
-section it does not know) selects subtrees with cutouts. `expected.order` is the resolved load order,
-`expected.modules.wisp` the module table the archive carries at `lib/modules/<version>/modules.wisp`
-(format 1: the emitted modules' key, path, `depends=`, `softdep=` and `alias=`, tab-separated and
-sorted by key, plus the kernel's builtin list), `expected.cpio` the built initrd (uncompressed,
-source epoch 0), `expected.sha256` its digest.
+objcopy), plus `modules.builtin` and `modules.builtin.modinfo` (the built-in module's aliases).
+`manifest` (format 2, stated on its first line; a reader refuses any other number but 1, which is
+format 2 without `[load]`, and any key or section it does not know) selects subtrees with cutouts and names a boot list in `[load]`.
+`expected.order` is the resolved load order, `expected.modules.wisp` the module table the archive
+carries at `lib/modules/<version>/modules.wisp` (format 2: the emitted modules' key, path,
+`depends=`, `softdep=` and `alias=`, tab-separated and sorted by key, plus the kernel's builtin list
+and the boot list in load order), `expected.cpio` the built initrd (uncompressed, source epoch 0),
+`expected.sha256` its digest. ext4's `softdep=pre: crypto-crc32c` names an alias that two modules
+carry, the generic `kernel/crypto/crc32c_generic.ko` and `kernel/arch/x86/crypto/crc32c-intel.ko`:
+the table records `crc32c_generic`. Of the `[load]` names, `fs-ext4` and `crypto-aes` resolve to
+the modules that carry them, `crypto-builtin-thing` to nothing (built in), `crypto-absent` to
+nothing (no module, nothing built in); `dm_mod` and `dm_crypt`, which head every boot list, are not
+in this tree. The boot list is `ext4 aes`.
 The resolution must come from the modules' own `.modinfo`, never from a depmod output.
 `kernel/fs/orphan.ko` is selected by `+dir:kernel/fs` but depends on a module the tree neither holds
 nor lists as builtin: a directory-selected module in that position is left out, so it appears in none

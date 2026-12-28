@@ -8,8 +8,13 @@
 //
 // Follows the LUKS2 on-disk format specification: keyslots (type luks2 with
 // af, area and kdf), digests (pbkdf2 over the volume key, naming keyslots and
-// segments) and segments (type crypt). Only aes-xts areas and SHA-2/SHA-3
-// hashes are accepted, as in the init.
+// segments) and segments (type crypt). Only SHA-1/SHA-2/SHA-3 hashes are
+// accepted, as in the init. A keyslot whose area is not aes-xts, which the
+// init cannot decrypt (it decrypts keyslot areas itself), is left out of the
+// table, and a header with no other keyslot is refused. The segment's cipher
+// goes to the kernel as dm-crypt takes it; a segment with integrity
+// protection (dm-integrity under dm-crypt) is refused, because the init sets
+// up dm-crypt only.
 package luksmeta
 
 import (
@@ -18,6 +23,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"wisp/internal/luks"
 	"wisp/internal/lukstab"
@@ -62,12 +68,13 @@ type jsonKdf struct {
 }
 
 type jsonSegment struct {
-	Type       string      `json:"type"`
-	Offset     json.Number `json:"offset"`
-	IvTweak    json.Number `json:"iv_tweak"`
-	Size       string      `json:"size"`
-	Encryption string      `json:"encryption"`
-	SectorSize uint64      `json:"sector_size"`
+	Type       string          `json:"type"`
+	Offset     json.Number     `json:"offset"`
+	IvTweak    json.Number     `json:"iv_tweak"`
+	Size       string          `json:"size"`
+	Encryption string          `json:"encryption"`
+	SectorSize uint64          `json:"sector_size"`
+	Integrity  json.RawMessage `json:"integrity"`
 }
 
 type jsonDigest struct {
@@ -87,6 +94,11 @@ const (
 	maxArgon2Memory = 4 << 20 // KiB
 	maxIterations   = 1 << 31
 )
+
+// areaCiphers are the keyslot area encryptions the init decrypts
+// (internal/luks: AES-XTS with the sector number as tweak, which plain and
+// plain64 give alike for an area of less than 2 TiB).
+var areaCiphers = map[string]bool{"aes-xts-plain64": true, "aes-xts-plain": true}
 
 var hashes = map[string]bool{"sha1": true, "sha224": true, "sha256": true, "sha384": true, "sha512": true,
 	"sha3-256": true, "sha3-384": true, "sha3-512": true}
@@ -160,6 +172,9 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 		if s.Encryption == "" {
 			return nil, fmt.Errorf("luks header: segment %s: no encryption", id)
 		}
+		if len(s.Integrity) > 0 && string(s.Integrity) != "null" {
+			return nil, fmt.Errorf("luks header: segment %s: integrity protection (cryptsetup --integrity) needs dm-integrity, which wisp-init does not set up", id)
+		}
 		tab.Segments = append(tab.Segments, lukstab.Segment{ID: id, Encryption: s.Encryption, SectorSize: s.SectorSize, Offset: off, Size: s.Size, IvTweak: iv})
 	}
 	for _, id := range sortedKeys(meta.Digests) {
@@ -184,10 +199,15 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 		tab.Digests = append(tab.Digests, lukstab.Digest{ID: id, Hash: d.Hash, Iterations: d.Iterations, Salt: salt, Digest: dig,
 			Keyslots: append([]string(nil), d.Keyslots...), Segments: append([]string(nil), d.Segments...)})
 	}
+	var unusable []string // keyslots the init could not decrypt
 	for _, id := range sortedKeys(meta.Keyslots) {
 		k := meta.Keyslots[id]
 		if k.Type != "luks2" {
 			continue // reencrypt and placeholder slots hold no key
+		}
+		if !areaCiphers[k.Area.Encryption] {
+			unusable = append(unusable, fmt.Sprintf("keyslot %s is encrypted with %q", id, k.Area.Encryption))
+			continue
 		}
 		if k.KeySize == 0 || k.KeySize > maxKeySize || k.Area.KeySize == 0 || k.Area.KeySize > maxKeySize {
 			return nil, fmt.Errorf("luks header: keyslot %s: key_size %d/%d outside 1..%d", id, k.KeySize, k.Area.KeySize, maxKeySize)
@@ -251,6 +271,9 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 		tab.Keyslots = append(tab.Keyslots, ks)
 	}
 	if len(tab.Keyslots) == 0 {
+		if len(unusable) > 0 {
+			return nil, fmt.Errorf("luks header: no usable keyslot: %s, and wisp-init decrypts keyslots with aes-xts-plain64 only (cryptsetup --keyslot-cipher)", strings.Join(unusable, ", "))
+		}
 		return nil, fmt.Errorf("luks header: no usable keyslot")
 	}
 	return tab, nil

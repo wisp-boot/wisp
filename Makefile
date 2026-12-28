@@ -1,7 +1,7 @@
 # wisp — reproducible initramfs. Targets:
 #   make            build both binaries into build/
 #   make test       unit tests (root-only tests are opt-in, see README)
-#   make matrix     the default module selection against Ubuntu's kernel packages (needs network)
+#   make matrix     the default module selection against Ubuntu's and Debian's kernel packages (needs network)
 #   make deb        the Debian package via podman (hermetic)
 #   make hashes     SHA-256 of the binaries (what a verifier compares against)
 #   make vendor     refresh vendor/ from go.mod (needs network)

@@ -24,9 +24,12 @@ package main
 //   - What the way to an encrypted root on common hardware needs is in the
 //     archive or built into the kernel.
 //   - The rules by which wisp build refuses a kernel that could not boot from
-//     its initramfs (preflight.go) find nothing: the kernel decompresses its
-//     modules, unpacks a zstd archive and has devtmpfs, dm_mod and dm_crypt
-//     are at hand, and ext4 is built in.
+//     its initramfs (preflight.go) find nothing for the layout of the
+//     distributions' encrypted installations, LUKS2 with aes-xts-plain64 and
+//     ext4: the kernel decompresses its modules, unpacks a zstd archive and
+//     has devtmpfs, dm_mod and dm_crypt are at hand, and the driver of ext4
+//     and the algorithms of the cipher are built in or in the boot list.
+//   - The drivers of xfs and btrfs are built in or in the archive.
 //   - Two builds give the same bytes.
 
 import (
@@ -43,10 +46,16 @@ import (
 
 // matrixNeeds: the modules without which the usual ways to the root file
 // system end: device-mapper and dm-crypt, the disks (NVMe, AHCI, virtio), USB
-// and the keyboard for the passphrase, ext4, and the XTS and AES code.
+// and the keyboard for the passphrase, ext4, xfs and btrfs, and the XTS and
+// AES code.
 var matrixNeeds = []string{"dm_mod", "dm_crypt", "nvme", "nvme_core", "ahci", "sd_mod", "virtio_blk", "virtio_scsi",
-	"virtio_pci", "xhci_pci", "xhci_hcd", "usbhid", "hid_generic", "usb_storage", "uas", "ext4", "xts", "aesni_intel",
+	"virtio_pci", "xhci_pci", "xhci_hcd", "usbhid", "hid_generic", "usb_storage", "uas", "ext4", "xfs", "btrfs", "xts", "aesni_intel",
 	"atkbd", "i8042"}
+
+// matrixFacts is the layout the matrix stands for: the encrypted
+// installation of Ubuntu and Debian, LUKS2 with aes-xts-plain64 opened with a
+// passphrase, ext4 on a logical volume.
+var matrixFacts = bootFacts{key: "passphrase", rootFS: "ext4", volumes: true, ciphers: []string{"aes-xts-plain64"}}
 
 func TestMatrix(t *testing.T) {
 	dir := os.Getenv("WISP_MATRIX_TREE")
@@ -68,42 +77,8 @@ func TestMatrix(t *testing.T) {
 	if len(res.Missing) > 0 {
 		t.Errorf("the default selection names what this tree neither holds nor has built in: %s", strings.Join(res.Missing, ", "))
 	}
-	emitted := map[string]bool{}
-	for _, rp := range res.Order {
-		emitted[kmod.Key(rp)] = true
-	}
-	// the builder's own rules (preflight.go) for the layout the matrix stands
-	// for: LUKS opened with a passphrase, ext4, the archive packed with zstd.
-	// With the configuration the package ships they include that the kernel
-	// decompresses its modules and unpacks the archive.
-	in := bootInputs{emitted: emitted, builtin: tree.Builtin, facts: &bootFacts{key: "passphrase", rootFS: "ext4"}, compress: "zstd"}
-	for _, rp := range res.Order {
-		if !strings.HasSuffix(rp, ".ko") {
-			in.compressed++
-		}
-	}
-	if p := os.Getenv("WISP_MATRIX_CONFIG"); p != "" {
-		cfg, err := readKernelConfig(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		in.config = cfg
-	}
-	for _, why := range bootProblems(in) {
-		t.Errorf("wisp build would refuse this kernel: %s", why)
-	}
-	for _, k := range matrixNeeds {
-		if emitted[k] || tree.Builtin[k] {
-			continue
-		}
-		if _, there := tree.Index[k]; there {
-			t.Errorf("%s is in the tree but not in the archive", k)
-		} else {
-			t.Errorf("%s is neither a module of this tree nor built in", k)
-		}
-	}
-
-	// the archive, twice
+	// the archive, twice, with the boot list the builder writes for the
+	// layout the matrix stands for (build.go)
 	stage := t.TempDir()
 	init := os.Getenv("WISP_MATRIX_INIT")
 	if init == "" {
@@ -112,8 +87,12 @@ func TestMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := &initrd.Manifest{Kernel: kernel, Dir: stage, Modules: defaultModules, Firmware: "modules",
-		Files: []initrd.FileSpec{{Archive: "/init", Source: init}}}
+	load, err := cipherLoad(matrixFacts.ciphers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &initrd.Manifest{Kernel: kernel, Dir: stage, Modules: defaultModules, Load: append(load, "fs-"+matrixFacts.rootFS),
+		Firmware: "modules", Files: []initrd.FileSpec{{Archive: "/init", Source: init}}}
 	a, err := initrd.Build(m, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -126,11 +105,37 @@ func TestMatrix(t *testing.T) {
 		t.Errorf("two builds of the same tree differ (%s and %s)", a.SHA256(), b.SHA256())
 	}
 
+	// the builder's own rules (preflight.go), with the archive packed with
+	// zstd. With the configuration the package ships they include that the
+	// kernel decompresses its modules and unpacks the archive.
+	in := inputsFor(a, tree, &matrixFacts, "zstd")
+	if p := os.Getenv("WISP_MATRIX_CONFIG"); p != "" {
+		cfg, err := readKernelConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.config = cfg
+	}
+	for _, why := range bootProblems(in) {
+		t.Errorf("wisp build would refuse this kernel: %s", why)
+	}
+	for _, k := range matrixNeeds {
+		if in.emitted[k] || tree.Builtin[k] {
+			continue
+		}
+		if _, there := tree.Index[k]; there {
+			t.Errorf("%s is in the tree but not in the archive", k)
+		} else {
+			t.Errorf("%s is neither a module of this tree nor built in", k)
+		}
+	}
+
 	var left []string
 	for _, s := range a.Resolution.Skipped {
 		left = append(left, s.Path+" needs "+strings.Join(s.Lacks, ", "))
 	}
 	summary := fmt.Sprintf("%d of %d modules", len(res.Order), len(tree.Index))
+	summary += ", boot list " + strings.Join(a.Resolution.Load, " ")
 	if len(left) > 0 {
 		summary += fmt.Sprintf(", %d left out (%s)", len(left), strings.Join(left, "; "))
 	}

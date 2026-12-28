@@ -200,9 +200,14 @@ type Tree struct {
 	Dir     string            // the /lib/modules/<version> directory
 	Index   map[string]string // module key -> path relative to Dir
 	Builtin map[string]bool   // keys compiled into the kernel (no file)
+	// BuiltinAliases holds the alias= patterns of the modules compiled into
+	// the kernel, from modules.builtin.modinfo (where the kernel build writes
+	// the .modinfo of what it builds in); nil when the tree has no such file.
+	BuiltinAliases []string
 }
 
-// Load indexes dir: a cheap file name scan (no decompression) plus modules.builtin.
+// Load indexes dir: a cheap file name scan (no decompression) plus
+// modules.builtin and modules.builtin.modinfo.
 func Load(dir string) *Tree {
 	t := &Tree{Dir: dir, Index: map[string]string{}, Builtin: map[string]bool{}}
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -225,7 +230,28 @@ func Load(dir string) *Tree {
 		}
 		f.Close()
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, "modules.builtin.modinfo")); err == nil {
+		t.BuiltinAliases = BuiltinAliases(b)
+	}
 	return t
+}
+
+// BuiltinAliases returns the alias= patterns in the text of a
+// modules.builtin.modinfo file: NUL-separated "<module>.<field>=<value>"
+// strings. Never nil, so that an empty file reads as "nothing built in has
+// an alias" and not as an absent file.
+func BuiltinAliases(modinfo []byte) []string {
+	out := []string{}
+	for _, field := range strings.Split(string(modinfo), "\x00") {
+		_, rest, ok := strings.Cut(field, ".")
+		if !ok {
+			continue
+		}
+		if v, ok := strings.CutPrefix(rest, "alias="); ok && v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Path returns the absolute path of a module key, or "" if it is not a file.

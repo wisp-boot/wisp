@@ -1,4 +1,6 @@
+kernel/arch/x86/crypto/crc32c-intel.ko
 kernel/crypto/aes.ko
+kernel/crypto/crc32c_generic.ko
 kernel/drivers/base.ko
 kernel/drivers/char/tpm.ko
 kernel/drivers/mid.ko

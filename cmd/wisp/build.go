@@ -206,6 +206,7 @@ func cmdBuild(args []string) int {
 		for _, rp := range res.Resolution.Order {
 			fmt.Fprintln(os.Stderr, "  "+rp)
 		}
+		fmt.Fprintf(os.Stderr, "boot list (wisp-init loads these first, with their dependencies): %s\n", strings.Join(res.Resolution.Load, " "))
 	}
 	return 0
 }
@@ -305,9 +306,10 @@ func construct(o buildOpts) (*initrd.Manifest, *initrd.Result, error) {
 // bootFacts is what assemble learns about the machine that is not part of the
 // manifest and that the rules in preflight.go need.
 type bootFacts struct {
-	key     string // how the volume key is obtained: none, passphrase, credential or a provider's name
-	rootFS  string // the type wisp-init will mount the root as, "" when the builder cannot know it
-	volumes bool   // a volume table is placed: the root is a logical volume
+	key     string   // how the volume key is obtained: none, passphrase, credential or a provider's name
+	rootFS  string   // the type wisp-init will mount the root as, "" when the builder cannot know it
+	volumes bool     // a volume table is placed: the root is a logical volume
+	ciphers []string // the encryption of the container's crypt segments, as dm-crypt takes it
 }
 
 // manifestFor returns the manifest to build from: the given one, or one
@@ -520,6 +522,22 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 			return nil, nil, err
 		}
 		m.Files = append(m.Files, initrd.FileSpec{Archive: lukstab.Path, Source: filepath.Join(stage, "luks.tab")})
+		for _, s := range tab.Segments {
+			facts.ciphers = append(facts.ciphers, s.Encryption)
+		}
+	}
+
+	// 4c. the boot list: what the kernel would ask modprobe for on the way to
+	//     the root and no device asks for, the algorithms of the segment cipher
+	//     (cipher.go) and the root file system's driver; dm_mod and dm_crypt
+	//     come first without being named (internal/initrd.BootList)
+	load, err := cipherLoad(facts.ciphers)
+	if err != nil {
+		return nil, nil, fmt.Errorf("luks.uuid %s: %w", conf["luks.uuid"], err)
+	}
+	m.Load = load
+	if facts.rootFS != "" {
+		m.Load = append(m.Load, "fs-"+facts.rootFS)
 	}
 
 	// 5. a key provider and its configuration

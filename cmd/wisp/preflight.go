@@ -14,15 +14,23 @@ package main
 //     the archive is compressed.
 //   - wisp-init finds its devices in devtmpfs.
 //   - wisp-init opens LUKS through device-mapper: with a key source, dm_mod
-//     and dm_crypt are in the archive or built in.
-//   - wisp-init loads no file system module: none has an alias a device
-//     could match, and the kernel's own request for one goes to a modprobe the
-//     initramfs does not have. The driver of the root file system has to be
-//     built in.
+//     and dm_crypt are in the archive or built in. (They head every boot
+//     list.)
+//   - The kernel asks for what it lacks through a modprobe the initramfs
+//     does not have, and no device asks for a file system or a cipher. What
+//     wisp-init loads besides the coldplug is the boot list, before it
+//     matches any device: the names of the manifest's [load] section,
+//     resolved by the build to modules of the archive (internal/initrd
+//     BootList), with their dependencies and softdeps. So the driver of the
+//     root file system is built in or in the boot list, and for every
+//     algorithm dm-crypt allocates for the LUKS segment's cipher (cipher.go)
+//     one way is complete with what is built in and what the boot list holds.
 //
 // The kernel's configuration is read from /boot/config-<version>, where the
-// kernel package puts it, and what is built in from the tree's
-// modules.builtin. A rule whose source is not at hand is skipped.
+// kernel package puts it, what is built in from the tree's modules.builtin,
+// and under which names from its modules.builtin.modinfo. A rule whose
+// source is not at hand is skipped: without modules.builtin.modinfo the
+// cipher is not judged.
 
 import (
 	"bufio"
@@ -33,6 +41,7 @@ import (
 
 	"wisp/internal/initrd"
 	"wisp/internal/kmod"
+	"wisp/internal/modtab"
 )
 
 // kernelConfigDir holds config-<version>; a variable so that a test can point it elsewhere.
@@ -40,12 +49,74 @@ var kernelConfigDir = "/boot"
 
 // bootInputs is what the rules look at.
 type bootInputs struct {
-	emitted    map[string]bool   // keys of the modules in the archive
-	compressed int               // how many of them are compressed files
-	builtin    map[string]bool   // keys built into the kernel; empty when the tree has no modules.builtin
-	config     map[string]string // the kernel's configuration; nil when it is not at hand
-	facts      *bootFacts        // nil for a hand-written manifest
-	compress   string            // how the archive is packed: none or zstd
+	emitted        map[string]bool   // keys of the modules in the archive
+	compressed     int               // how many of them are compressed files
+	builtin        map[string]bool   // keys built into the kernel; empty when the tree has no modules.builtin
+	builtinAliases []string          // alias= patterns of what is built in; nil without modules.builtin.modinfo
+	boot           []modtab.Module   // what wisp-init loads before the coldplug (bootClosure)
+	config         map[string]string // the kernel's configuration; nil when it is not at hand
+	facts          *bootFacts        // nil for a hand-written manifest
+	compress       string            // how the archive is packed: none or zstd
+}
+
+// builtinServes reports whether the kernel has name built in, by key or by an
+// alias of modules.builtin.modinfo.
+func (in *bootInputs) builtinServes(name string) bool {
+	if in.builtin[kmod.Key(name)] {
+		return true
+	}
+	for _, p := range in.builtinAliases {
+		if modtab.MatchName(p, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// bootServes reports whether a module wisp-init loads before the coldplug is
+// name, or has it among its aliases.
+func (in *bootInputs) bootServes(name string) bool {
+	for _, m := range in.boot {
+		if m.Key == kmod.Key(name) {
+			return true
+		}
+		for _, p := range m.Aliases {
+			if modtab.MatchName(p, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bootClosure returns the modules wisp-init loads before the coldplug, as
+// its loadRec does: the boot list, and with each module its depends= and
+// softdeps, as far as they are modules of the table.
+func bootClosure(table []modtab.Module, load []string) []modtab.Module {
+	byKey := map[string]*modtab.Module{}
+	for i := range table {
+		byKey[table[i].Key] = &table[i]
+	}
+	var out []modtab.Module
+	seen := map[string]bool{}
+	var walk func(key string)
+	walk = func(key string) {
+		m, ok := byKey[key]
+		if !ok || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, *m)
+		for _, list := range [][]string{m.Depends, m.SoftPre, m.SoftPost} {
+			for _, d := range list {
+				walk(d)
+			}
+		}
+	}
+	for _, k := range load {
+		walk(k)
+	}
+	return out
 }
 
 // rootDrivers names, for a type the root is mounted as, the modules of which
@@ -98,21 +169,36 @@ func bootProblems(in bootInputs) []string {
 		}
 	}
 	if drivers, known := rootDrivers[in.facts.rootFS]; known {
-		there, module := false, ""
+		alias := "fs-" + in.facts.rootFS
+		builtin, boot, module := in.builtinServes(alias), in.bootServes(alias), ""
 		for _, d := range drivers {
-			if in.builtin[d] {
-				there = true
-			}
+			builtin = builtin || in.builtin[d]
+			boot = boot || in.bootServes(d)
 			if in.emitted[d] && module == "" {
 				module = d
 			}
 		}
 		switch {
-		case there:
+		case builtin, boot:
 		case module != "":
-			why = append(why, fmt.Sprintf("the root file system is %s and %s is a module of this kernel; wisp-init loads no file system module, the driver has to be built in", in.facts.rootFS, module))
+			why = append(why, fmt.Sprintf("the root file system is %s and its driver %s is a module that is not in the boot list; wisp-init loads a file system module only from there (name %s in the manifest's [load] section)", in.facts.rootFS, module, alias))
 		default:
-			why = append(why, fmt.Sprintf("the root file system is %s and the kernel has no driver for it built in", in.facts.rootFS))
+			why = append(why, fmt.Sprintf("the root file system is %s and the kernel has no driver for it, neither built in nor in the archive", in.facts.rootFS))
+		}
+	}
+	if in.facts.key != "none" && in.builtinAliases != nil {
+		served := func(name string) bool { return in.builtinServes(name) || in.bootServes(name) }
+		for _, spec := range in.facts.ciphers {
+			algs, err := cipherAlgorithms(spec)
+			if err != nil {
+				why = append(why, fmt.Sprintf("the LUKS segment cannot be mapped: %v", err))
+				continue
+			}
+			for _, a := range algs {
+				if ok, missing := algorithmServed(a, served); !ok {
+					why = append(why, fmt.Sprintf("the LUKS cipher %s needs the kernel algorithm %s, and neither the kernel nor the boot list provides %s; wisp-init loads crypto modules only from the boot list, the kernel's own request goes to a modprobe the initramfs does not have", spec, a, strings.Join(missing, ", ")))
+				}
+			}
 		}
 	}
 	return why
@@ -120,18 +206,26 @@ func bootProblems(in bootInputs) []string {
 
 // cannotBoot collects the inputs for a built archive and applies the rules.
 func cannotBoot(kernel string, res *initrd.Result, facts *bootFacts, compress string) []string {
-	in := bootInputs{emitted: map[string]bool{}, facts: facts, compress: compress}
+	in := inputsFor(res, kmod.Load(filepath.Join(modulesRoot, kernel)), facts, compress)
+	if cfg, err := readKernelConfig(filepath.Join(kernelConfigDir, "config-"+kernel)); err == nil {
+		in.config = cfg
+	}
+	return bootProblems(in)
+}
+
+// inputsFor collects what the rules look at from a built archive and the
+// tree it was built from; the kernel's configuration is left to the caller.
+func inputsFor(res *initrd.Result, tree *kmod.Tree, facts *bootFacts, compress string) bootInputs {
+	in := bootInputs{emitted: map[string]bool{}, facts: facts, compress: compress,
+		builtin: tree.Builtin, builtinAliases: tree.BuiltinAliases,
+		boot: bootClosure(res.Resolution.Table, res.Resolution.Load)}
 	for _, rp := range res.Resolution.Order {
 		in.emitted[kmod.Key(rp)] = true
 		if !strings.HasSuffix(rp, ".ko") {
 			in.compressed++
 		}
 	}
-	in.builtin = kmod.Load(filepath.Join(modulesRoot, kernel)).Builtin
-	if cfg, err := readKernelConfig(filepath.Join(kernelConfigDir, "config-"+kernel)); err == nil {
-		in.config = cfg
-	}
-	return bootProblems(in)
+	return in
 }
 
 // readKernelConfig reads the CONFIG_ lines of a kernel configuration file,

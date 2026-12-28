@@ -11,16 +11,22 @@ import (
 	"strings"
 )
 
-// FormatVersion is the manifest format this wisp reads and writes. The format
-// is a contract with every verifier that reproduces archives: a change in what
-// a manifest means gets a new number, and a reader refuses what it does not know
-// instead of building a different archive from it.
-const FormatVersion = 1
+// FormatVersion is the manifest format this wisp writes. The format is a
+// contract with every verifier that reproduces archives: a change in what a
+// manifest means gets a new number, and a reader refuses what it does not know
+// instead of building a different archive from it. Format 2 (0.6.0) added the
+// [load] section; a format 1 manifest is read as what it is, format 2 without
+// [load], and refused if it has one.
+const FormatVersion = 2
+
+// formatNoLoad is the format before [load].
+const formatNoLoad = 1
 
 // Manifest is the declarative description of an initrd. It names inputs
 // instead of scanning a machine:
 //
-//	format        = 1                    first line (comments aside); any other number is refused
+//	format        = 2                    first line (comments aside); 1 is read as 2 without [load],
+//	                                     any other number is refused
 //	kernel        = 6.8.0-45-generic     the module tree /lib/modules/<kernel>
 //	source_epoch  = 0                    the mtime stamped on every entry
 //	firmware      = modules              copy the firmware files the selected modules name
@@ -32,6 +38,13 @@ const FormatVersion = 1
 //	nvme                                   a name (dependencies are resolved)
 //	+dir:kernel/drivers/usb                every module under the subtree
 //	-dir:kernel/drivers/usb/gadget         remove a subtree again (wins over +dir)
+//
+//	[load]                               names wisp-init loads, in this order and with their
+//	crypto-xts                             dependencies, before it matches any device: a module
+//	fs-ext4                                name or an alias, as the kernel would ask modprobe for
+//	                                       it; resolved against the modules in the archive (see
+//	                                       BootList). dm_mod and dm_crypt come first without
+//	                                       being named
 //
 //	[cmdline]                            the boot entry's command line, declared
 //	root=/dev/mapper/root                 here for a verifier; NOT placed in the initrd
@@ -49,6 +62,7 @@ type Manifest struct {
 	Firmware    string // "" (none) or "modules"
 	Microcode   string // "" (none) or "all"
 	Modules     []string
+	Load        []string // the [load] section: module names or aliases, in load order
 	Cmdline     []string
 	Files       []FileSpec
 	Dir         string // directory the manifest was read from; relative sources resolve against it
@@ -92,6 +106,7 @@ func ParseManifestReader(sc *bufio.Scanner) (*Manifest, error) {
 	m := &Manifest{}
 	section := ""
 	first := true
+	format := 0
 	for line := 1; sc.Scan(); line++ {
 		s := strings.TrimSpace(sc.Text())
 		if s == "" || strings.HasPrefix(s, "#") {
@@ -109,13 +124,17 @@ func ParseManifestReader(sc *bufio.Scanner) (*Manifest, error) {
 			if err != nil {
 				return nil, fmt.Errorf("line %d: format %q: %w", line, strings.TrimSpace(v), err)
 			}
-			if n != FormatVersion {
-				return nil, fmt.Errorf("line %d: manifest format %d, this wisp reads format %d", line, n, FormatVersion)
+			if n != FormatVersion && n != formatNoLoad {
+				return nil, fmt.Errorf("line %d: manifest format %d, this wisp reads formats %d and %d", line, n, formatNoLoad, FormatVersion)
 			}
+			format = n
 			continue
 		}
 		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
 			section = strings.TrimSpace(s[1 : len(s)-1])
+			if section == "load" && format == formatNoLoad {
+				return nil, fmt.Errorf("line %d: [load] is format %d, this manifest says format %d", line, FormatVersion, format)
+			}
 			continue
 		}
 		switch section {
@@ -157,6 +176,11 @@ func ParseManifestReader(sc *bufio.Scanner) (*Manifest, error) {
 			}
 		case "modules":
 			m.Modules = append(m.Modules, s)
+		case "load":
+			if strings.ContainsAny(s, " \t=") {
+				return nil, fmt.Errorf("line %d: [load] holds one module name or alias per line: %q", line, s)
+			}
+			m.Load = append(m.Load, s)
 		case "cmdline":
 			m.Cmdline = append(m.Cmdline, s)
 		case "files":
@@ -211,6 +235,12 @@ func (m *Manifest) String() string {
 	if len(m.Modules) > 0 {
 		b.WriteString("\n[modules]\n")
 		for _, x := range m.Modules {
+			b.WriteString(x + "\n")
+		}
+	}
+	if len(m.Load) > 0 {
+		b.WriteString("\n[load]\n")
+		for _, x := range m.Load {
 			b.WriteString(x + "\n")
 		}
 	}

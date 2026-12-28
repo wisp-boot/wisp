@@ -42,10 +42,10 @@ func (r *Result) SHA256() string {
 // resolved modules copied verbatim under lib/modules/<kernel>/ (never
 // stripped or recompressed, that would break bit-reproducibility against the
 // package); the module table modules.wisp (modtab) with the emitted modules'
-// depends=, softdep= and alias= and the kernel's builtin list; and the
-// declared [files]. The [cmdline] is not placed in the
-// archive: the kernel receives it from the boot entry and the initrd reads
-// /proc/cmdline.
+// depends=, softdep= and alias=, the kernel's builtin list and the boot list
+// (AlwaysLoad and the [load] names, see BootList); and the declared [files].
+// The [cmdline] is not placed in the archive: the kernel receives it from the
+// boot entry and the initrd reads /proc/cmdline.
 func Build(m *Manifest, modulesRoot string) (*Result, error) {
 	moddir := modulesRoot
 	if filepath.Base(filepath.Clean(moddir)) != m.Kernel {
@@ -82,7 +82,8 @@ func Build(m *Manifest, modulesRoot string) (*Result, error) {
 	// the module table: what the init needs to know about these modules
 	// without opening one (modtab); the kernel's whole builtin list, so that a
 	// depends= on a builtin module is recognised as satisfied
-	tab := modtab.Table{Modules: res.Table}
+	res.Load, res.Unserved = BootList(append(append([]string(nil), AlwaysLoad...), m.Load...), res, tree)
+	tab := modtab.Table{Modules: res.Table, Load: res.Load}
 	for k := range tree.Builtin {
 		tab.Builtin = append(tab.Builtin, k)
 	}

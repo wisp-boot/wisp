@@ -84,16 +84,39 @@ The output is written to a temporary file and renamed, so a failed build
 leaves the previous initrd untouched. With
 .B \-\-manifest
 an explicit manifest is built instead of assembling one; its first line is
-.BR "format = 1" ,
-and a manifest of another format, or one with a key or section this version
-does not know, is refused rather than built differently. With
+.BR "format = 2" .
+Format 1, written by wisp 0.5.0 and earlier, is read as format 2 without the
+.B [load]
+section; a manifest of another format, or one with a key or section this
+version does not know, is refused rather than built differently. With
 .B \-\-stage
 the assembled manifest and every generated file are kept in
 .IR dir ,
 which is what a verifier needs to rebuild the same bytes elsewhere.
 .B \-v
-lists the modules that went in. The compressed size, the SHA-256 of the
-output and the SHA-256 of the uncompressed archive are printed.
+lists the modules that went in and the boot list. The compressed size, the
+SHA-256 of the output and the SHA-256 of the uncompressed archive are
+printed.
+.IP
+The boot list is what the way to the root needs and no device asks for, so
+that the kernel would request it from a modprobe the initramfs does not
+have:
+.BR dm_mod " and " dm_crypt ,
+the crypto algorithms of the LUKS segment's cipher, the root file system's
+driver. The assembled manifest names them in its
+.B [load]
+section as the kernel would ask for them (for
+.BR aes-xts-plain64 :
+.BR crypto-xts(aes) ", " crypto-xts ", " crypto-ecb(aes) ", " crypto-ecb ", " crypto-aes ;
+then
+.BR fs-ext4 ).
+The build resolves each name to a module of the archive by its
+.B alias=
+patterns, to nothing when the kernel has it built in, and of several modules
+takes the generic one before one for a CPU feature; the result is recorded
+in the module table, where
+.BR wisp-init (7)
+reads it. Softdeps that name an alias are resolved the same way.
 .IP
 The build is refused when the kernel could not boot from the result: its
 modules are compressed files and the kernel does not decompress modules
@@ -104,11 +127,15 @@ hands a module to the kernel as it is); the kernel lacks initramfs, zstd
 or devtmpfs support; a key source is configured and
 .BR dm_mod " or " dm_crypt
 is neither in the selection nor built in; the root file system's driver is
-not built into the kernel (the init loads no file system module). The
-kernel's configuration is read from
-.IR /boot/config\- version
-and what is built in from the tree's
-.IR modules.builtin ;
+neither built into the kernel nor in the boot list; an algorithm that
+dm-crypt allocates for the LUKS cipher can be had neither from the kernel nor
+from the boot list (neither the algorithm itself nor its template with the
+inner algorithms). The kernel's configuration is read from
+.IR /boot/config\- version ,
+what is built in from the tree's
+.I modules.builtin
+and under which names from its
+.IR modules.builtin.modinfo ;
 a rule whose source is absent is skipped, and an explicit manifest is judged
 by the kernel rules only.
 .TP

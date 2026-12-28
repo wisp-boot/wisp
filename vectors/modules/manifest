@@ -1,4 +1,4 @@
-format = 1
+format = 2
 kernel = 9.9.9-test
 source_epoch = 0
 
@@ -7,9 +7,16 @@ builtin_thing
 +dir:kernel/drivers
 +dir:kernel/fs
 +dir:kernel/crypto
++dir:kernel/arch
 -dir:kernel/drivers/net
 -dir:kernel/drivers/gpu
 -dir:sound
+
+[load]
+fs-ext4
+crypto-aes
+crypto-builtin-thing
+crypto-absent
 
 [files]
 /init = init
