@@ -148,7 +148,11 @@ func mountRoot(con *Console, dev, fstype string) {
 // 7. switch_root
 func switchRoot(con *Console) {
 	for _, fs := range []string{"/proc", "/sys", "/dev", "/run"} {
-		unix.Mount(fs, "/sysroot"+fs, "", unix.MS_MOVE, "")
+		// The system mounts what is missing; /run carries the udev records
+		// of step 5c, so a failure is said, not passed over.
+		if err := unix.Mount(fs, "/sysroot"+fs, "", unix.MS_MOVE, ""); err != nil {
+			con.Say("wisp-init: moving %s into the root file system: %v", fs, err)
+		}
 	}
 	if err := unix.Chdir("/sysroot"); err != nil {
 		halt(con, "chdir /sysroot: %v", err)

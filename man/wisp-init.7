@@ -53,7 +53,13 @@ device-mapper devices as udev would:
 a symbolic link to
 .I ../dm-N
 (devtmpfs makes only
-.IR /dev/dm-N ).
+.IR /dev/dm-N ),
+and leave for each the udev database record an initramfs with udev leaves
+behind
+.RI ( /run/udev/data/b<major>:<minor>
+with DM_UDEV_PRIMARY_SOURCE_FLAG=1), so that the udev of the booted system
+takes the devices over: their /dev/disk links, their device units, and the
+LVM activation of the other volumes of the volume group, such as swap.
 .IP 6. 4
 Find the root file system by UUID or path and mount it read-only.
 .IP 7. 4

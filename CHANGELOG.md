@@ -81,6 +81,17 @@
   volume exist, and as udev does: `/dev/mapper/<name>` is a symbolic link to `../dm-N`, where it was
   a block device node with mode 0600, which kept udev from making its own link in the booted
   system.
+- The booted system's udev takes over the device-mapper devices wisp-init activates. wisp-init
+  leaves for each the udev database record an initramfs with udev leaves behind
+  (`/run/udev/data/b<major>:<minor>` with `DM_UDEV_PRIMARY_SOURCE_FLAG=1`). Without it the
+  device-mapper rules (`55-dm.rules`) disabled the devices at the coldplug: no `/dev/disk/by-id`
+  links, `SYSTEMD_READY=0` (the device unit of the root stayed "tentative"), and no LVM
+  autoactivation, so the other volumes of the volume group did not come up. On Debian's guided
+  installation that is the swap volume: every boot waited 90 s for it and went on without swap. In
+  QEMU on Debian 12 and 13, userspace took 1 min 30 s before this change and 1.5 to 2 s after it,
+  with swap active and the devices' udev properties as initramfs-tools leaves them. Ubuntu's
+  installation, with a swap file, had the same disabled devices without a visible effect. wisp-init
+  also says now when moving `/proc`, `/sys`, `/dev` or `/run` into the root fails.
 
 ## 0.5.0 (2026-12-18)
 

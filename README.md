@@ -48,7 +48,10 @@ root file system is mounted and handles the key.
    describes and create the dm-crypt mapping through the device-mapper ioctl. The init never
    parses the header. Replay the recorded volume table over the mapping, if root is on a
    logical volume. Then name the device-mapper devices as udev would: `/dev/mapper/<name>`, a
-   symbolic link to `../dm-N` (devtmpfs makes only `/dev/dm-N`).
+   symbolic link to `../dm-N` (devtmpfs makes only `/dev/dm-N`), and leave for each the udev
+   database record an initramfs with udev leaves behind (`/run/udev/data/b<major>:<minor>` with
+   `DM_UDEV_PRIMARY_SOURCE_FLAG=1`), so that the system's udev takes the devices over: their
+   `/dev/disk` links, their device units, LVM's activation of the other volumes (swap).
 6. Find the root file system by UUID or path, mount it read-only.
 7. Move the pseudo file systems, chroot, exec `/sbin/init`.
 

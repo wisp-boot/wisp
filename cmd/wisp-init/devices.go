@@ -2,13 +2,24 @@
 
 package main
 
-// Step 5c: the names of the device-mapper devices. wisp-init creates the
-// dm-crypt device and the root volume through the device-mapper ioctl,
-// without udev; devtmpfs gives them /dev/dm-N and nothing else. The root is
-// named /dev/mapper/<name> (the builder records the mount source), so the
-// init makes /dev/mapper/<name> itself, as udev's 55-dm.rules would: a
-// symbolic link to ../dm-N, for every named device-mapper device, once the
-// dm-crypt device and the volume exist.
+// Step 5c: the device-mapper devices as the booted system expects them.
+// wisp-init creates the dm-crypt device and the root volume through the
+// device-mapper ioctl, without udev; devtmpfs gives them /dev/dm-N and
+// nothing else. For every named device-mapper device, once the dm-crypt
+// device and the volume exist, the init does what an initramfs with udev
+// leaves behind:
+//
+//   - /dev/mapper/<name>, as udev's 55-dm.rules makes it: a symbolic link to
+//     ../dm-N. The root is named that way (the builder records the mount
+//     source).
+//   - a udev database record /run/udev/data/b<major>:<minor> with
+//     DM_UDEV_PRIMARY_SOURCE_FLAG=1. When the system's udev coldplugs the
+//     device (an "add" event), 55-dm.rules imports that flag from the
+//     database as the sign that the device was activated properly; without
+//     it the rules disable the device for every later rule: no /dev/disk
+//     links, SYSTEMD_READY=0 and no device unit, and no LVM autoactivation,
+//     so the volume group's other volumes (Debian's swap) never come up.
+//     /run moves into the new root at switch_root.
 
 import (
 	"fmt"
@@ -76,11 +87,38 @@ func mapperLink(devDir string, d dmDevice) error {
 	return os.Symlink("../"+d.node, link)
 }
 
+// udevRecord is the udev database record of a device-mapper device that
+// wisp-init activated: what 55-dm.rules imports on a coldplug "add" event.
+const udevRecord = "E:DM_UDEV_PRIMARY_SOURCE_FLAG=1\nE:DM_UDEV_RULES_VSN=2\n"
+
+// writeUdevRecord writes <dataDir>/b<major>:<minor>, unless a record is there.
+func writeUdevRecord(dataDir string, d dmDevice) error {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(dataDir, fmt.Sprintf("b%d:%d", d.major, d.minor))
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if os.IsExist(err) {
+			return nil
+		}
+		return err
+	}
+	_, err = f.WriteString(udevRecord)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 // deviceNodes is step 5c.
 func deviceNodes(con *Console) {
 	for _, d := range dmDevices("/sys/class/block") {
 		if err := mapperLink("/dev", d); err != nil {
 			con.Say("wisp-init: /dev/mapper/%s: %v", d.name, err)
+		}
+		if err := writeUdevRecord("/run/udev/data", d); err != nil {
+			con.Say("wisp-init: udev record of %s: %v", d.name, err)
 		}
 	}
 }

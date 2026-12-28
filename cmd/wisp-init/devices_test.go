@@ -60,3 +60,26 @@ func TestMapperLink(t *testing.T) {
 		t.Fatalf("second call: %v", err)
 	}
 }
+
+func TestWriteUdevRecord(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "udev", "data")
+	d := dmDevice{"dm-0", "cryptroot", 252, 0}
+	if err := writeUdevRecord(data, d); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(data, "b252:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "E:DM_UDEV_PRIMARY_SOURCE_FLAG=1\nE:DM_UDEV_RULES_VSN=2\n" {
+		t.Fatalf("record = %q", b)
+	}
+	// a record udev wrote is not replaced
+	os.WriteFile(filepath.Join(data, "b252:1"), []byte("E:X=1\n"), 0o644)
+	if err := writeUdevRecord(data, dmDevice{"dm-1", "vg-root", 252, 1}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(data, "b252:1")); string(b) != "E:X=1\n" {
+		t.Fatalf("existing record replaced: %q", b)
+	}
+}

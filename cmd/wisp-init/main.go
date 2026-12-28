@@ -11,7 +11,7 @@
 //  4. obtain the key                      none | passphrase | credential | a key provider process
 //  5. open LUKS                           volume key in pure Go, dm-crypt through the device-mapper ioctl
 //     5b. activate volumes                   the recorded linear LV table over the dm-crypt device, if any
-//     5c. device names                       /dev/mapper/<name> for the dm devices, as udev would make them
+//     5c. device names, udev records         /dev/mapper/<name> and a udev database record per dm device
 //  6. mount the root file system          by UUID or path, read-only
 //  7. switch_root                         move mounts, chroot, exec /sbin/init
 //
