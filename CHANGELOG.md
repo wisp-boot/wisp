@@ -67,6 +67,12 @@
 - The package no longer depends on the mtimes of the tree it is built from: `tools/deb.sh` sets
   them to the changelog date first. dpkg-deb clamps newer mtimes to that date but keeps older
   ones, so a build from a working tree with old files differed from one from a fresh checkout.
+- Continuous integration for Forgejo Actions (`.forgejo/workflows/build.yml`), in the pinned
+  environment of the Dockerfile: gofmt, go vet and the package with its tests for every push to
+  main and every pull request; for a tag `vX.Y.Z` also a check that debian/changelog says X.Y.Z
+  and a draft release with the package, `SHA256SUMS` and `toolchain.txt`
+  (`tools/forgejo-release.sh`). The Dockerfile and the workflow share `tools/toolchain.sh` and
+  `tools/deb.sh`; `toolchain.txt` names the Go compiler package too.
 
 ## 0.5.0 (2026-12-18)
 

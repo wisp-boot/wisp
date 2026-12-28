@@ -8,9 +8,12 @@
 #   podman run --rm -v "$PWD/out:/out" wisp-build
 # Result: out/wisp_<version>_amd64.deb, out/SHA256SUMS, out/toolchain.txt (tools/deb.sh)
 #
+# The CI workflow (.forgejo/workflows/build.yml) builds with the same pins and scripts; it
+# repeats the digest and the snapshot and fails when they differ from these.
 # To move the pins: `podman pull docker.io/library/ubuntu:24.04` and take the digest from
 # `podman image inspect --format '{{index .RepoDigests 0}}'`; choose a snapshot timestamp
-# (YYYYMMDDTHHMMSSZ); change them here and record them in CHANGELOG.md with the release.
+# (YYYYMMDDTHHMMSSZ); change both here and in the workflow, and record them in CHANGELOG.md
+# with the release.
 FROM docker.io/library/ubuntu@sha256:224a1869083a311ef3f13648a154ba79832fbef6364d31493642ca03082da254
 ARG APT_SNAPSHOT=20260914T000000Z
 ENV DEBIAN_FRONTEND=noninteractive

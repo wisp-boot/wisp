@@ -1,0 +1,120 @@
+# Continuous integration on the Forgejo instance (Forgejo Actions).
+#
+# The Debian package is built in the environment of `make deb` (Dockerfile):
+# the base image by digest, the toolchain from one Ubuntu archive snapshot
+# (tools/toolchain.sh), the Go dependencies vendored, the same build steps
+# (tools/deb.sh). A commit's package has the same bytes here as on a
+# developer's machine; SHA256SUMS is at the end of the package step's log.
+#
+#   push to main, pull request,   gofmt, go vet, the package build with the unit
+#   manual run                    tests (debian/rules runs go test)
+#   push of a tag vX.Y.Z          the same, after checking that debian/changelog
+#                                 says X.Y.Z, then a draft release of the tag with
+#                                 the package, SHA256SUMS and toolchain.txt
+#                                 (tools/forgejo-release.sh), published by hand
+#
+# The job needs a runner with the label `docker`; the container below replaces
+# the label's own image. That image has no Node.js, which actions such as
+# actions/checkout need, so every step is a `run` step and git fetches the
+# commit. The automatic token reads the repository and, for a push, may create
+# releases; a secret RELEASE_TOKEN (scope write:repository) is used instead
+# when one is set.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deb:
+    runs-on: docker
+    timeout-minutes: 45
+    container:
+      # the FROM line of the Dockerfile (the toolchain step checks it)
+      image: docker.io/library/ubuntu@sha256:224a1869083a311ef3f13648a154ba79832fbef6364d31493642ca03082da254
+    env:
+      # ARG APT_SNAPSHOT of the Dockerfile (the toolchain step checks it)
+      APT_SNAPSHOT: 20260914T000000Z
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Fetch the commit
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          URL: ${{ github.server_url }}/${{ github.repository }}.git
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # git, curl and jq from the snapshot the toolchain comes from, with the
+          # sources tools/toolchain.sh sets up (see there), before the tree is here
+          rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
+          printf '%s\n' 'Types: deb' "URIs: https://snapshot.ubuntu.com/ubuntu/$APT_SNAPSHOT/" \
+            'Suites: noble noble-updates noble-security' 'Components: main universe' \
+            'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/snapshot.sources
+          echo 'Acquire::https::snapshot.ubuntu.com::Verify-Peer "false";' > /etc/apt/apt.conf.d/50snapshot
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git jq
+          git init -q /repo
+          # the token as the password of HTTP basic authentication, as actions/checkout sends it
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -C /repo -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth=1 "$URL" "+$REF:refs/ci/build"
+          # for a tag the event may name the tag object or its commit
+          got=$(git -C /repo rev-parse refs/ci/build)
+          commit=$(git -C /repo rev-parse 'refs/ci/build^{commit}')
+          [ "$SHA" = "$got" ] || [ "$SHA" = "$commit" ] || { echo "fetched $commit, the event names $SHA" >&2; exit 1; }
+          # the tree without .git, as the package is built from it: nothing for go build to stamp
+          mkdir /src
+          git -C /repo archive "$commit" | tar -x -C /src
+          echo "building $REF at $commit"
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          cd /src
+          grep -qx "ARG APT_SNAPSHOT=$APT_SNAPSHOT" Dockerfile ||
+            { echo "APT_SNAPSHOT here and ARG APT_SNAPSHOT in the Dockerfile differ" >&2; exit 1; }
+          grep -qx "      image: $(sed -n 's/^FROM //p' Dockerfile)" .forgejo/workflows/build.yml ||
+            { echo "the container image here and the FROM line of the Dockerfile differ" >&2; exit 1; }
+          sh tools/toolchain.sh
+
+      - name: gofmt, go vet
+        run: |
+          set -euo pipefail
+          cd /src
+          bad=$(gofmt -l cmd internal)
+          [ -z "$bad" ] || { echo "not formatted with gofmt:" $bad >&2; exit 1; }
+          CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOCACHE=/tmp/gocache go vet ./...
+
+      - name: The tag is the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v=$(cd /src && dpkg-parsechangelog -SVersion)
+          [ "v$v" = "$TAG" ] || { echo "debian/changelog says $v, the tag is $TAG" >&2; exit 1; }
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd /src
+          sh tools/deb.sh /out
+
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd /src
+          sh tools/forgejo-release.sh "$SERVER" "$REPO" "$TAG" /out
