@@ -73,6 +73,14 @@
   and a draft release with the package, `SHA256SUMS` and `toolchain.txt`
   (`tools/forgejo-release.sh`). The Dockerfile and the workflow share `tools/toolchain.sh` and
   `tools/deb.sh`; `toolchain.txt` names the Go compiler package too.
+- LUKS2 with the root file system directly inside, without LVM, halted at boot, since 0.1.0. The
+  builder writes the root into wisp.conf as it is mounted, `/dev/mapper/<name>`, and wisp-init made
+  `/dev/mapper` entries only after replaying a volume table, which such a system does not have;
+  devtmpfs makes only `/dev/dm-N`, so the init waited 30 s for the root and halted. Every boot test
+  used LVM. wisp-init now names every device-mapper device once the dm-crypt device and the
+  volume exist, and as udev does: `/dev/mapper/<name>` is a symbolic link to `../dm-N`, where it was
+  a block device node with mode 0600, which kept udev from making its own link in the booted
+  system.
 
 ## 0.5.0 (2026-12-18)
 

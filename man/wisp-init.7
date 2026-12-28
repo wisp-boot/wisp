@@ -47,7 +47,13 @@ the builder wrote from it; a changed header halts with a message. Then
 recover the volume key from a keyslot in pure Go, as the table describes,
 and create the dm-crypt mapping through the device-mapper ioctl. The init
 does not parse the header. If a volume table was recorded, replay it over
-the dm-crypt device to activate the root logical volume.
+the dm-crypt device to activate the root logical volume. Then name the
+device-mapper devices as udev would:
+.IR /dev/mapper/<name> ,
+a symbolic link to
+.I ../dm-N
+(devtmpfs makes only
+.IR /dev/dm-N ).
 .IP 6. 4
 Find the root file system by UUID or path and mount it read-only.
 .IP 7. 4

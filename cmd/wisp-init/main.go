@@ -11,6 +11,7 @@
 //  4. obtain the key                      none | passphrase | credential | a key provider process
 //  5. open LUKS                           volume key in pure Go, dm-crypt through the device-mapper ioctl
 //     5b. activate volumes                   the recorded linear LV table over the dm-crypt device, if any
+//     5c. device names                       /dev/mapper/<name> for the dm devices, as udev would make them
 //  6. mount the root file system          by UUID or path, read-only
 //  7. switch_root                         move mounts, chroot, exec /sbin/init
 //
@@ -68,6 +69,7 @@ func main() {
 		openLUKS(con, cfg, luksDev, key)    // 5
 		clear(key)
 		activateVolumes(con, cfg.luksName) // 5b
+		deviceNodes(con)                   // 5c
 	}
 
 	root := waitRoot(con, cfg) // 6

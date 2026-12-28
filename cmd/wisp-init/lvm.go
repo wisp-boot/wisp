@@ -21,8 +21,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"wisp/internal/luks"
 )
 
@@ -45,7 +43,6 @@ func activateVolumes(con *Console, cryptName string) {
 		halt(con, "volumes: mapping %q: %v", name, err)
 	}
 	con.Say("wisp-init: volume %s mapped over dm-crypt %s (%d segment(s))", name, cryptDevno, len(targets))
-	mapperNodes(con)
 }
 
 // parseLvmTab reads lvm.tab: one `name <dmname>` line, an optional
@@ -109,31 +106,4 @@ func dmDevno(name string) (string, error) {
 		return strings.TrimSpace(string(dev)), nil
 	}
 	return "", fmt.Errorf("no dm device named %q in /sys/class/block", name)
-}
-
-// mapperNodes creates /dev/mapper/<name> for every named dm device, as udev would.
-func mapperNodes(con *Console) {
-	dirs, _ := filepath.Glob("/sys/class/block/dm-*")
-	for _, d := range dirs {
-		name, err := os.ReadFile(filepath.Join(d, "dm", "name"))
-		if err != nil {
-			continue
-		}
-		dev, err := os.ReadFile(filepath.Join(d, "dev"))
-		if err != nil {
-			continue
-		}
-		var major, minor uint32
-		if _, err := fmt.Sscanf(strings.TrimSpace(string(dev)), "%d:%d", &major, &minor); err != nil {
-			continue
-		}
-		node := "/dev/mapper/" + strings.TrimSpace(string(name))
-		if _, err := os.Stat(node); err == nil {
-			continue
-		}
-		os.MkdirAll("/dev/mapper", 0o755)
-		if err := unix.Mknod(node, unix.S_IFBLK|0o600, int(unix.Mkdev(major, minor))); err != nil {
-			con.Say("wisp-init: mknod %s: %v", node, err)
-		}
-	}
 }

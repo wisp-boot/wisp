@@ -47,7 +47,8 @@ root file system is mounted and handles the key.
    the builder wrote from it; on a match, recover the volume key from a keyslot as the table
    describes and create the dm-crypt mapping through the device-mapper ioctl. The init never
    parses the header. Replay the recorded volume table over the mapping, if root is on a
-   logical volume.
+   logical volume. Then name the device-mapper devices as udev would: `/dev/mapper/<name>`, a
+   symbolic link to `../dm-N` (devtmpfs makes only `/dev/dm-N`).
 6. Find the root file system by UUID or path, mount it read-only.
 7. Move the pseudo file systems, chroot, exec `/sbin/init`.
 
