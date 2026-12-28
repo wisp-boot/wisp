@@ -56,6 +56,17 @@
   from 5.15 to 7.0 in 27 trees and 3 Debian kernels (6.1 and 6.12 on bookworm, 6.12 on trixie),
   30 trees, none failed. The cloud-amd64 flavour fails the hardware part on purpose (no USB, no
   AHCI) and is left out by default.
+- The package build's archive snapshot was never applied. `Acquire::Snapshots` is not apt's
+  snapshot option, so apt read the archive of the day of the build, and the security pocket was
+  not part of any snapshot. Builds on the release machine reused a toolchain layer from
+  2026-09-15 and so matched the pin by chance; a fresh build of the same commit took the archive
+  of its day (on 2026-12-27 golang-1.22-go 1.22.2-2ubuntu0.5 instead of 0.4) and gave other
+  binaries. `tools/toolchain.sh` now points apt at snapshot.ubuntu.com for every pocket; the pin
+  is unchanged (2026-09-14). The package of v0.5.0, rebuilt from its tag that way, has its
+  published SHA-256.
+- The package no longer depends on the mtimes of the tree it is built from: `tools/deb.sh` sets
+  them to the changelog date first. dpkg-deb clamps newer mtimes to that date but keeps older
+  ones, so a build from a working tree with old files differed from one from a fresh checkout.
 
 ## 0.5.0 (2026-12-18)
 

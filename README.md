@@ -234,6 +234,13 @@ in a virtual machine. The last point is the guard against upstream changes in mo
 packaging (a new compression format, a new `.modinfo` field) and belongs in continuous
 integration against every new kernel package.
 
+The package build is pinned in the `Dockerfile`: the base image by digest and every package of
+the toolchain from one snapshot of the Ubuntu archive, all pockets (`tools/toolchain.sh`). The
+build steps are `tools/deb.sh`, which first sets every file's mtime to the date of the changelog
+entry, so that the package does not depend on when the tree was checked out. The same commit
+gives the same package on any machine and at any later time; the package of v0.5.0, rebuilt from
+its tag this way, has its published SHA-256.
+
 `make matrix` is the part of that guard that needs no machine to boot. For every kernel series
 and flavour (generic, oem) that Ubuntu 22.04 and 24.04 publish, and for every series of Debian 12
 and 13 (flavour amd64), `tools/matrix.sh` fetches the newest package with the modules through a
