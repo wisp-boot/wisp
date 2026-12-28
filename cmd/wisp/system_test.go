@@ -40,6 +40,27 @@ func TestReadBlacklist(t *testing.T) {
 	}
 }
 
+func TestReadBlacklistDirectories(t *testing.T) {
+	root := t.TempDir()
+	etc, lib, usr := filepath.Join(root, "etc"), filepath.Join(root, "lib"), filepath.Join(root, "usr", "lib")
+	for _, d := range []string{etc, lib, usr} {
+		os.MkdirAll(d, 0o755)
+	}
+	put := func(dir, name, s string) { os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644) }
+	put(lib, "blacklist_linux.conf", "blacklist iTCO_wdt\nblacklist sp5100-tco\n") // the kernel package's
+	put(lib, "fbdev-blacklist.conf", "blacklist vga16fb\n")
+	put(etc, "fbdev-blacklist.conf", "")                     // the administrator masks it
+	put(usr, "blacklist_linux.conf", "blacklist shadowed\n") // a later directory, same name
+	put(usr, "nvidia.conf", "blacklist nouveau\n")
+	put(usr, ".hidden.conf", "blacklist hidden\n")
+	os.MkdirAll(filepath.Join(usr, "dir.conf"), 0o755)
+	got := readBlacklist(etc, filepath.Join(root, "usr", "local", "lib"), lib, usr)
+	want := []string{"iTCO_wdt", "nouveau", "sp5100_tco"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("readBlacklist = %v, want %v", got, want)
+	}
+}
+
 func TestRootMount(t *testing.T) {
 	const ext4 = `26 1 253:1 / / rw,relatime shared:1 - ext4 /dev/mapper/ubuntu--vg-ubuntu--lv rw
 31 26 0:24 / /proc rw - proc proc rw

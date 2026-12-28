@@ -115,6 +115,14 @@
   upgrade and the dpkg triggers run, now leaves an image another generator made as it is and says
   so; it builds where wisp built the image, where there is none, and where the image cannot be
   read. `-c` and the kernel hooks build as before.
+- The blacklist comes from every directory of modprobe's configuration: `/etc/modprobe.d`,
+  `/usr/local/lib/modprobe.d`, `/lib/modprobe.d` and `/usr/lib/modprobe.d`, a file masking one of
+  the same name in a later directory, as with modprobe. Until now only `/etc/modprobe.d` counted,
+  while Ubuntu's kernel package blacklists its watchdog drivers in `/lib/modprobe.d`
+  (`blacklist_linux-hwe-7.0_<version>.conf`, beside `fbdev-blacklist.conf`), so the coldplug could
+  load drivers that a boot with initramfs-tools leaves alone. `/run/modprobe.d` is not read: what
+  is there is state of the running system, on which neither the initramfs nor `wisp check` should
+  depend. The boot list is not filtered (wisp.conf(5)).
 
 ## 0.5.0 (2026-12-18)
 

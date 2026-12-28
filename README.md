@@ -161,7 +161,10 @@ prepended as the uncompressed early cpio the kernel's loader expects. On an Ubun
 kernel that is about 3200 modules and an initrd of about 78 MB, 22 MB of which is the microcode;
 `firmware = none` and `microcode = none` in wisp.conf leave them out. Debian's kernels ship
 fewer modules (about 1800), but Debian 12 does not compress them, so its archive is the larger
-one. Blacklists from /etc/modprobe.d are honoured. Modules are loaded at boot only when hardware
+one. The coldplug honours the `blacklist` lines of modprobe's configuration in `/etc`,
+`/usr/local/lib`, `/lib` and `/usr/lib/modprobe.d`, a file masking one of the same name in a later
+directory (not `/run/modprobe.d`, which is state of the running system); the boot list is not
+filtered. Modules are loaded at boot only when hardware
 matches, so declaring many costs archive size and early-boot memory, not time.
 
 The exception is the boot list: what the way to the root needs and no device asks for, so that the

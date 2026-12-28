@@ -464,8 +464,8 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 		m.Microcode = "all"
 	}
 
-	// 2c. blacklist from /etc/modprobe.d: modules the coldplug must not load on an alias match
-	if bl := readBlacklist("/etc/modprobe.d"); len(bl) > 0 {
+	// 2c. the blacklist of modprobe's configuration: modules the coldplug must not load on an alias match
+	if bl := readBlacklist(modprobeDirs...); len(bl) > 0 {
 		if err := os.WriteFile(filepath.Join(stage, "modules.blacklist"), []byte(strings.Join(bl, "\n")+"\n"), 0o644); err != nil {
 			return nil, nil, err
 		}
@@ -543,15 +543,46 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 	return m, facts, nil
 }
 
-// readBlacklist collects the `blacklist <module>` lines of every *.conf under
-// dir, as modprobe would honour them: such a module is not loaded on an alias
-// match, only as an explicit dependency. Sorted, canonical keys.
-func readBlacklist(dir string) []string {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
-	sort.Strings(files)
+// modprobeDirs are where modprobe reads its configuration, the directory
+// whose file wins over one of the same name first: the administrator's,
+// then the packages' (Ubuntu's kernel package blacklists its watchdog
+// drivers in /lib/modprobe.d). kmod also reads /run/modprobe.d, which holds
+// state of the running system, not configuration: the initramfs, and what
+// wisp check compares it with, should not depend on it.
+var modprobeDirs = []string{"/etc/modprobe.d", "/usr/local/lib/modprobe.d", "/lib/modprobe.d", "/usr/lib/modprobe.d"}
+
+// readBlacklist collects the `blacklist <module>` lines of the *.conf files
+// in dirs as modprobe takes them: of files with the same name only the one in
+// the earliest directory counts, so an empty file or a link to /dev/null in
+// /etc/modprobe.d masks a package's (and /lib and /usr/lib, one directory
+// after the /usr merge, are read once). Such a module is not loaded on an
+// alias match, only as an explicit dependency. Sorted, canonical keys.
+func readBlacklist(dirs ...string) []string {
+	chosen := map[string]string{}
+	for _, dir := range dirs {
+		files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
+		for _, f := range files {
+			base := filepath.Base(f)
+			if strings.HasPrefix(base, ".") {
+				continue
+			}
+			if _, ok := chosen[base]; ok {
+				continue
+			}
+			if fi, err := os.Stat(f); err != nil || fi.IsDir() {
+				continue
+			}
+			chosen[base] = f
+		}
+	}
+	names := make([]string, 0, len(chosen))
+	for n := range chosen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
 	set := map[string]bool{}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
+	for _, n := range names {
+		b, err := os.ReadFile(chosen[n])
 		if err != nil {
 			continue
 		}

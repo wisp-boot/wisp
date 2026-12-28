@@ -153,13 +153,19 @@ list, which the builder derives from the LUKS cipher and the root file system
 (see
 .BR wisp (8));
 its modules have to be in the selection.
-.SS /etc/modprobe.d
+.SS /etc/modprobe.d, /usr/local/lib/modprobe.d, /lib/modprobe.d, /usr/lib/modprobe.d
 The
 .B blacklist
-lines of every *.conf there are collected into the archive; as with modprobe,
-a blacklisted module is not loaded on an alias match but still as a
-dependency. Needed for the proprietary NVIDIA driver, whose configuration
-blacklists nouveau.
+lines of the *.conf files there are collected into the archive; as with
+modprobe, a file masks one of the same name in a later directory (an empty
+file or a link to /dev/null in /etc/modprobe.d switches a package's off).
+/run/modprobe.d holds state of the running system, not configuration, and is
+not read. As with modprobe, a blacklisted module is not loaded on an alias
+match but still as a dependency. The boot list is not filtered (modprobe
+applies the blacklist to the kernel's requests too, which are aliases): it
+holds only what the way to the root needs. Ubuntu's kernel package
+blacklists its watchdog drivers in /lib/modprobe.d; the configuration of the
+proprietary NVIDIA driver blacklists nouveau.
 .SS /etc/wisp/lvm.tab
 The device-mapper table of the root logical volume, as
 .B dmsetup table
