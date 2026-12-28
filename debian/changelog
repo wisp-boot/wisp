@@ -1,3 +1,46 @@
+wisp (0.6.0) unstable; urgency=medium
+
+  * Debian 12 and 13: the builder works on Debian's kernel trees (modules
+    under /usr/lib/modules, no modules.dep), and the package installs there.
+  * The boot list: the builder resolves what the way to the root needs and
+    no device asks for (dm_mod, dm_crypt, the modules of the LUKS cipher's
+    algorithms, the root file system's driver) to modules of the archive and
+    records them in modules.wisp (format 2); wisp-init loads them before the
+    coldplug, instead of dm_mod and dm_crypt by name. An xfs or btrfs root
+    whose driver is a module boots now (Ubuntu), and so does ext4 where it is
+    a module (Debian), also on a CPU without AES-NI and SSE4.2.
+  * Softdeps that name an alias (ext4's crypto-crc32c) are resolved to a
+    module at build time, so wisp-init loads them.
+  * The manifest names the boot list in a new [load] section and is format
+    2; a format 1 manifest is read as format 2 without it.
+  * wisp build refuses a root file system whose driver is neither built in
+    nor in the boot list, a LUKS cipher of which one algorithm has no way in
+    (built in or in the boot list), and segments with integrity protection.
+    Keyslots the init cannot decrypt (anything but aes-xts-plain64) are left
+    out of the LUKS table, and wisp build and wisp check say which.
+  * wisp-init names the device-mapper devices as udev would (/dev/mapper/
+    links to ../dm-N) once LUKS is open, which LUKS2 without LVM needed to
+    boot at all, and leaves udev database records for them, so that the
+    booted system's udev takes them over: Debian's swap volume is activated
+    instead of timing out after 90 s, and the /dev/disk links and device
+    units exist.
+  * wisp build takes the root's file system type also when wisp.conf names
+    the root, and the LUKS container the running root is on instead of the
+    first entry of /etc/crypttab.
+  * update-initramfs -u leaves an image another generator made as it is, so
+    an upgrade of wisp keeps the older kernels' way back.
+  * The blacklist comes from every modprobe.d directory but /run; the
+    default selection leaves out watchdog and frame buffer drivers. Module
+    metadata is read in parallel, and the image is flushed before the rename.
+  * make matrix covers Debian's kernel packages (bookworm, trixie) besides
+    Ubuntu's.
+  * The package build takes its toolchain from the archive snapshot it names
+    (the apt option used until now had no effect) and no longer depends on
+    the mtimes of the source tree; CI for Forgejo Actions builds every push,
+    pull request and tag with the same pins and drafts a release for a tag.
+
+ -- Richard Robert Reitz <reitzrobert77@gmail.com>  Mon, 28 Dec 2026 23:02:56 +0100
+
 wisp (0.5.0) unstable; urgency=medium
 
   * wisp check: every installed kernel's initramfs is built again in memory

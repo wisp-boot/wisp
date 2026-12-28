@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-28)
 
 - Debian 12 and 13. The builder works on Debian's kernel trees as the package unpacks them
   (`/usr/lib/modules` on Debian 13, no `modules.dep`, which wisp never read; uncompressed modules on
@@ -14,8 +14,9 @@
   too, the kernel hook built it once on a reinstallation of that kernel, and the newer kernel
   booted with swap active and without a timeout; `wisp check` and `dpkg --audit` found nothing.
   Images: Debian 12 1629 modules, 54 MB; Debian 13 1701 modules, 58 MB.
-- **wisp-init changed.** It loads the boot list from the module table before the coldplug, where it
-  loaded dm_mod and dm_crypt by name until now; the rest is as before. The boot list is what the way
+- **wisp-init changed** (here and in the two entries on device-mapper devices below). It loads the
+  boot list from the module table before the coldplug, where it loaded dm_mod and dm_crypt by name
+  until now. The boot list is what the way
   to the root needs and no device asks for: dm_mod and dm_crypt, the modules of the LUKS cipher's
   algorithms, the root file system's driver. The kernel would request these from a modprobe the
   initramfs does not have. The builder names them in the manifest's new `[load]` section, as the
@@ -38,7 +39,8 @@
   would have depended on the coldplug loading crc32c_intel for a CPU with SSE4.2; now
   crc32c_generic comes first. The module vector gained crc32c_generic and crc32c-intel, a softdep
   by alias, a `modules.builtin.modinfo` and a `[load]` section, so its bytes changed. An archive of
-  0.5.0 keeps its init and table; the upgrade rebuilds every kernel's.
+  0.5.0 keeps its init and table until the upgrade rebuilds it, as it rebuilds every image wisp
+  built.
 - The manifest is format 2, for the `[load]` section: wisp 0.5.0 refuses a manifest of 0.6.0 by its
   number, not by the section it does not know. A format 1 manifest is read as format 2 without
   `[load]` and written back as format 2; `[load]` in a format 1 manifest is refused.
