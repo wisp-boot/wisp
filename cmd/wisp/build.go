@@ -98,8 +98,12 @@ func providerFiles(key, binRoot, confRoot string) ([]initrd.FileSpec, error) {
 // GPU drivers stay out, as in Ubuntu's own initramfs: before the root file
 // system is mounted the console runs on the firmware frame buffer the EFI
 // GOP leaves behind, driven by the built-in simpledrm, and the real GPU
-// driver comes with the system. Firmware files for the selected modules are
-// still placed (see the firmware key). The coldplug loads
+// driver comes with the system. Watchdog drivers and the old frame buffer
+// drivers (video/fbdev) stay out as well: Ubuntu's kernel package and udev
+// blacklist them, the first because only a watchdog daemon should start a
+// hardware watchdog, the second because such a driver can take the graphics
+// device from the DRM driver; before the root is mounted neither is of use.
+// Firmware files for the selected modules are still placed (see the firmware key). The coldplug loads
 // only what matches present hardware, so the breadth costs archive size and
 // early-boot memory, not boot time. Exclusions shape the top-level set only;
 // a dependency inside an excluded subtree is still pulled when a selected
@@ -112,6 +116,8 @@ var defaultModules = []string{
 	"-dir:kernel/drivers/net",
 	"-dir:kernel/sound",
 	"-dir:kernel/drivers/gpu",
+	"-dir:kernel/drivers/video/fbdev",
+	"-dir:kernel/drivers/watchdog",
 	"-dir:kernel/drivers/media",
 	"-dir:kernel/drivers/staging",
 	"-dir:kernel/drivers/infiniband",

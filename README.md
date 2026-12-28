@@ -152,7 +152,7 @@ root       = /dev/mapper/ubuntu--vg-ubuntu--lv
 the kernel except the subtrees that cannot matter before the root file system is mounted
 (network, sound, media, staging, InfiniBand, Bluetooth, IIO, hwmon, compute accelerators, hardware
 crypto accelerators, USB modems, USB serial adapters and miscellaneous USB drivers, kheaders, ZFS,
-and GPUs: as
+watchdogs and the old frame buffer drivers, which Ubuntu and udev blacklist, and GPUs: as
 in Ubuntu's own initramfs, the console before the passphrase runs on the firmware frame buffer
 the EFI GOP leaves behind, driven by the built-in simpledrm, and the real GPU driver comes with
 the system). The firmware files the selected modules name are placed too (symlinks kept, one

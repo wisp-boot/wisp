@@ -123,6 +123,14 @@
   load drivers that a boot with initramfs-tools leaves alone. `/run/modprobe.d` is not read: what
   is there is state of the running system, on which neither the initramfs nor `wisp check` should
   depend. The boot list is not filtered (wisp.conf(5)).
+- The default module selection leaves out the watchdog drivers (`kernel/drivers/watchdog`) and the
+  old frame buffer drivers (`kernel/drivers/video/fbdev`), 120 modules on Ubuntu's 7.0 kernel, none
+  of which another module depends on. Ubuntu's kernel package and udev blacklist them: only a
+  watchdog daemon should start a hardware watchdog, and a frame buffer driver can take the
+  graphics device from the DRM driver. Before the root is mounted neither is of use; the console
+  runs on the built-in simpledrm. With the blacklist above they were already kept from
+  loading; now they are not in the archive either. The only one with a use there, `xen-fbfront`
+  (the graphical console of a Xen guest), goes too.
 
 ## 0.5.0 (2026-12-18)
 
