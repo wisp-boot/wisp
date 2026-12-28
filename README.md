@@ -280,7 +280,8 @@ without options (the default subvolume); its driver is built into the kernel or 
 wisp-init loads from the boot list (xfs and btrfs on Ubuntu's kernels, all three on Debian's). The
 LUKS2 segment's cipher is one dm-crypt takes, and its algorithms are built in or modules of the
 archive. wisp-init decrypts the keyslots itself, those of `aes-xts-plain64` (cryptsetup's default);
-the builder leaves other keyslots out of the LUKS table.
+the builder leaves other keyslots out of the LUKS table and says so: their passphrases do not open
+the container at boot.
 Not supported in this release: LUKS1, software RAID, multi-device btrfs, a btrfs root that needs
 `subvol=` (there are no root mount options yet; Ubuntu's btrfs installation uses `@`), LUKS on a
 logical volume, LVM without LUKS, striped, thin or RAID logical volumes, resume from hibernation,

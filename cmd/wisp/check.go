@@ -143,9 +143,12 @@ func checkKernel(rep *report, kernel, bootDir string, verbose bool) {
 	case rerr != nil:
 		rep.line(lvlProblem, kernel, "%v", rerr)
 	}
-	_, res, berr := construct(buildOpts{kernel: kernel, compress: "zstd"})
+	_, res, facts, berr := construct(buildOpts{kernel: kernel, compress: "zstd"})
 	if berr != nil {
 		rep.line(lvlProblem, kernel, "a build fails now, as the next kernel hook or trigger run will: %v", berr)
+	}
+	for _, w := range omittedKeyslots(facts) {
+		rep.line(lvlNote, kernel, "%s", w)
 	}
 	if rerr != nil {
 		return

@@ -137,6 +137,10 @@
   on one), now 6 to 7 s; Ubuntu's 7.0 tree 2.5 s, now 0.7 s. The result is the same: the walk
   that orders the modules is unchanged and takes what was read ahead. `wisp check` builds every
   kernel's initramfs daily and after every package run.
+- `wisp build` says which keyslots it leaves out of the LUKS table, and `wisp check` reports
+  them as a note: a passphrase in a keyslot encrypted with anything but `aes-xts-plain64` (made
+  with `--keyslot-cipher serpent-xts-plain64`, say) does not open the container at boot, and until
+  now nothing said so before the boot.
 
 ## 0.5.0 (2026-12-18)
 

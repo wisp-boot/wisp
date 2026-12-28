@@ -70,11 +70,14 @@ func TestLeavesOutKeyslotsTheInitCannotDecrypt(t *testing.T) {
 	slot1["area"].(map[string]any)["encryption"] = "aes-cbc-essiv:sha256"
 	slots["1"] = slot1
 	mixed, _ := json.Marshal(meta)
-	tab, err := FromJSON(mixed)
+	tab, omitted, err := fromJSON(mixed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tab.Keyslots) != 1 || tab.Keyslots[0].ID != "0" {
 		t.Fatalf("keyslots %+v, want slot 0 alone", tab.Keyslots)
+	}
+	if len(omitted) != 1 || omitted[0] != `keyslot 1 is encrypted with "aes-cbc-essiv:sha256"` {
+		t.Fatalf("omitted = %q", omitted)
 	}
 }

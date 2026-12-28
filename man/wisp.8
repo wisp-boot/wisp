@@ -206,7 +206,12 @@ boots as it did; every kernel but the newest is in that state after a
 firmware update, because the trigger rebuilds the newest only. An image
 another generator made is reported as a
 .B note
-and not compared.
+and not compared; so is a keyslot the LUKS table leaves out because
+.BR wisp-init (7)
+cannot decrypt it (anything but aes-xts-plain64), whose passphrase does not
+open the container at boot.
+.B build
+prints the same as a warning.
 .IP
 .B \-v
 lists every entry that differs.

@@ -175,9 +175,12 @@ func cmdBuild(args []string) int {
 	if o.output == "" {
 		o.output = "/boot/initrd.img-" + o.kernel
 	}
-	m, res, err := construct(o)
+	m, res, facts, err := construct(o)
 	if err != nil {
 		return die("%v", err)
+	}
+	for _, w := range omittedKeyslots(facts) {
+		fmt.Fprintln(os.Stderr, "wisp: "+w)
 	}
 	blob := res.Cpio
 	note := ""
@@ -298,20 +301,20 @@ func cmdResolve(args []string) int {
 // construct assembles the manifest for o and builds the archive in memory.
 // It refuses what wisp-init could not boot (preflight.go). Nothing is written
 // outside the stage directory, so "wisp check" builds through here too.
-func construct(o buildOpts) (*initrd.Manifest, *initrd.Result, error) {
+func construct(o buildOpts) (*initrd.Manifest, *initrd.Result, *bootFacts, error) {
 	m, facts, cleanup, err := manifestFor(o)
 	if err != nil {
-		return nil, nil, fmt.Errorf("build: %v", err)
+		return nil, nil, nil, fmt.Errorf("build: %v", err)
 	}
 	defer cleanup()
 	res, err := initrd.Build(m, modulesRoot)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if why := cannotBoot(m.Kernel, res, facts, o.compress); len(why) > 0 {
-		return nil, nil, fmt.Errorf("build: kernel %s could not boot from this initramfs: %s", m.Kernel, strings.Join(why, "; "))
+		return nil, nil, nil, fmt.Errorf("build: kernel %s could not boot from this initramfs: %s", m.Kernel, strings.Join(why, "; "))
 	}
-	return m, res, nil
+	return m, res, facts, nil
 }
 
 // bootFacts is what assemble learns about the machine that is not part of the
@@ -321,6 +324,20 @@ type bootFacts struct {
 	rootFS  string   // the type wisp-init will mount the root as, "" when the builder cannot know it
 	volumes bool     // a volume table is placed: the root is a logical volume
 	ciphers []string // the encryption of the container's crypt segments, as dm-crypt takes it
+	omitted []string // keyslots the LUKS table leaves out because wisp-init cannot decrypt them
+}
+
+// omittedKeyslots says, one line each, what the keyslots the LUKS table
+// leaves out mean at boot.
+func omittedKeyslots(f *bootFacts) []string {
+	if f == nil {
+		return nil
+	}
+	var out []string
+	for _, o := range f.omitted {
+		out = append(out, fmt.Sprintf("LUKS %s, which wisp-init cannot decrypt (aes-xts-plain64 only): it is left out, and its passphrase does not open the container at boot (cryptsetup luksAddKey --keyslot-cipher aes-xts-plain64 adds one that does)", o))
+	}
+	return out
 }
 
 // manifestFor returns the manifest to build from: the given one, or one
@@ -512,10 +529,11 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 			}
 			src = dev
 		}
-		tab, err := luksmeta.Read(src)
+		tab, omitted, err := luksmeta.Inspect(src)
 		if err != nil {
 			return nil, nil, err
 		}
+		facts.omitted = omitted
 		if err := os.WriteFile(filepath.Join(stage, "luks.tab"), tab.Marshal(), 0o644); err != nil {
 			return nil, nil, err
 		}

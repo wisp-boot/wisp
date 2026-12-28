@@ -106,28 +106,42 @@ var hashes = map[string]bool{"sha1": true, "sha224": true, "sha256": true, "sha3
 // Read reads the header of headerSrc (a device or a detached header file)
 // and returns the table, or an error naming what the init could not act on.
 func Read(headerSrc string) (*lukstab.Table, error) {
+	tab, _, err := Inspect(headerSrc)
+	return tab, err
+}
+
+// Inspect is Read, and also says which keyslots the table leaves out because
+// the init cannot decrypt them ("keyslot 1 is encrypted with ..."): their
+// passphrases do not open the container at boot.
+func Inspect(headerSrc string) (*lukstab.Table, []string, error) {
 	js, err := luks.HeaderJSON(headerSrc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	uuid, err := luks.UUID(headerSrc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	tab, err := FromJSON(js)
+	tab, omitted, err := fromJSON(js)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", headerSrc, err)
+		return nil, nil, fmt.Errorf("%s: %w", headerSrc, err)
 	}
 	tab.UUID = uuid
-	return tab, nil
+	return tab, omitted, nil
 }
 
 // FromJSON converts a JSON area to a table. HeaderSHA256 is set to the hash
 // of js; UUID is left for the caller.
 func FromJSON(js []byte) (*lukstab.Table, error) {
+	tab, _, err := fromJSON(js)
+	return tab, err
+}
+
+// fromJSON is FromJSON, with the keyslots left out.
+func fromJSON(js []byte) (*lukstab.Table, []string, error) {
 	var meta jsonMeta
 	if err := json.Unmarshal(js, &meta); err != nil {
-		return nil, fmt.Errorf("luks header: unreadable JSON metadata: %w", err)
+		return nil, nil, fmt.Errorf("luks header: unreadable JSON metadata: %w", err)
 	}
 	tab := &lukstab.Table{HeaderSHA256: luks.DigestOf(js)}
 	num := func(what string, n json.Number) (uint64, error) {
@@ -151,50 +165,50 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 		}
 		off, err := num("segment "+id+" offset", s.Offset)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		iv := uint64(0)
 		if s.IvTweak != "" {
 			if iv, err = num("segment "+id+" iv_tweak", s.IvTweak); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		if s.Size != "dynamic" {
 			if _, err := strconv.ParseUint(s.Size, 10, 64); err != nil {
-				return nil, fmt.Errorf("luks header: segment %s: size %q", id, s.Size)
+				return nil, nil, fmt.Errorf("luks header: segment %s: size %q", id, s.Size)
 			}
 		}
 		switch s.SectorSize {
 		case 512, 1024, 2048, 4096:
 		default:
-			return nil, fmt.Errorf("luks header: segment %s: sector_size %d", id, s.SectorSize)
+			return nil, nil, fmt.Errorf("luks header: segment %s: sector_size %d", id, s.SectorSize)
 		}
 		if s.Encryption == "" {
-			return nil, fmt.Errorf("luks header: segment %s: no encryption", id)
+			return nil, nil, fmt.Errorf("luks header: segment %s: no encryption", id)
 		}
 		if len(s.Integrity) > 0 && string(s.Integrity) != "null" {
-			return nil, fmt.Errorf("luks header: segment %s: integrity protection (cryptsetup --integrity) needs dm-integrity, which wisp-init does not set up", id)
+			return nil, nil, fmt.Errorf("luks header: segment %s: integrity protection (cryptsetup --integrity) needs dm-integrity, which wisp-init does not set up", id)
 		}
 		tab.Segments = append(tab.Segments, lukstab.Segment{ID: id, Encryption: s.Encryption, SectorSize: s.SectorSize, Offset: off, Size: s.Size, IvTweak: iv})
 	}
 	for _, id := range sortedKeys(meta.Digests) {
 		d := meta.Digests[id]
 		if d.Type != "pbkdf2" {
-			return nil, fmt.Errorf("luks header: digest %s: type %q, only pbkdf2 is supported", id, d.Type)
+			return nil, nil, fmt.Errorf("luks header: digest %s: type %q, only pbkdf2 is supported", id, d.Type)
 		}
 		if !hashes[d.Hash] {
-			return nil, fmt.Errorf("luks header: digest %s: hash %q not supported", id, d.Hash)
+			return nil, nil, fmt.Errorf("luks header: digest %s: hash %q not supported", id, d.Hash)
 		}
 		if d.Iterations == 0 || d.Iterations > maxIterations {
-			return nil, fmt.Errorf("luks header: digest %s: iterations %d", id, d.Iterations)
+			return nil, nil, fmt.Errorf("luks header: digest %s: iterations %d", id, d.Iterations)
 		}
 		salt, err := b64("digest "+id+" salt", d.Salt)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		dig, err := b64("digest "+id+" digest", d.Digest)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tab.Digests = append(tab.Digests, lukstab.Digest{ID: id, Hash: d.Hash, Iterations: d.Iterations, Salt: salt, Digest: dig,
 			Keyslots: append([]string(nil), d.Keyslots...), Segments: append([]string(nil), d.Segments...)})
@@ -210,44 +224,44 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 			continue
 		}
 		if k.KeySize == 0 || k.KeySize > maxKeySize || k.Area.KeySize == 0 || k.Area.KeySize > maxKeySize {
-			return nil, fmt.Errorf("luks header: keyslot %s: key_size %d/%d outside 1..%d", id, k.KeySize, k.Area.KeySize, maxKeySize)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: key_size %d/%d outside 1..%d", id, k.KeySize, k.Area.KeySize, maxKeySize)
 		}
 		if k.Af.Type != "luks1" || k.Af.Stripes != afStripes || !hashes[k.Af.Hash] {
-			return nil, fmt.Errorf("luks header: keyslot %s: af %s/%d/%s not supported", id, k.Af.Type, k.Af.Stripes, k.Af.Hash)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: af %s/%d/%s not supported", id, k.Af.Type, k.Af.Stripes, k.Af.Hash)
 		}
 		if k.Area.Type != "raw" || k.Area.Encryption == "" {
-			return nil, fmt.Errorf("luks header: keyslot %s: area type %q", id, k.Area.Type)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: area type %q", id, k.Area.Type)
 		}
 		off, err := num("keyslot "+id+" area offset", k.Area.Offset)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		size, err := num("keyslot "+id+" area size", k.Area.Size)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if size < k.KeySize*afStripes {
-			return nil, fmt.Errorf("luks header: keyslot %s: area %d smaller than key_size*stripes %d", id, size, k.KeySize*afStripes)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: area %d smaller than key_size*stripes %d", id, size, k.KeySize*afStripes)
 		}
 		salt, err := b64("keyslot "+id+" kdf salt", k.Kdf.Salt)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ks := lukstab.Keyslot{ID: id, KeySize: k.KeySize, AreaEncryption: k.Area.Encryption, AreaKeySize: k.Area.KeySize,
 			AreaOffset: off, AreaSize: size, AfHash: k.Af.Hash, AfStripes: k.Af.Stripes, KdfType: k.Kdf.Type, Salt: salt}
 		switch k.Kdf.Type {
 		case "pbkdf2":
 			if !hashes[k.Kdf.Hash] || k.Kdf.Iterations == 0 || k.Kdf.Iterations > maxIterations {
-				return nil, fmt.Errorf("luks header: keyslot %s: pbkdf2 %s/%d not supported", id, k.Kdf.Hash, k.Kdf.Iterations)
+				return nil, nil, fmt.Errorf("luks header: keyslot %s: pbkdf2 %s/%d not supported", id, k.Kdf.Hash, k.Kdf.Iterations)
 			}
 			ks.KdfHash, ks.KdfIterations = k.Kdf.Hash, k.Kdf.Iterations
 		case "argon2i", "argon2id":
 			if k.Kdf.Time == 0 || k.Kdf.Time > maxIterations || k.Kdf.Cpus == 0 || k.Kdf.Cpus > 255 || k.Kdf.Memory == 0 || k.Kdf.Memory > maxArgon2Memory {
-				return nil, fmt.Errorf("luks header: keyslot %s: argon2 parameters out of range (time %d, memory %d KiB, cpus %d)", id, k.Kdf.Time, k.Kdf.Memory, k.Kdf.Cpus)
+				return nil, nil, fmt.Errorf("luks header: keyslot %s: argon2 parameters out of range (time %d, memory %d KiB, cpus %d)", id, k.Kdf.Time, k.Kdf.Memory, k.Kdf.Cpus)
 			}
 			ks.KdfTime, ks.KdfMemory, ks.KdfCpus = k.Kdf.Time, k.Kdf.Memory, k.Kdf.Cpus
 		default:
-			return nil, fmt.Errorf("luks header: keyslot %s: kdf type %q not supported", id, k.Kdf.Type)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: kdf type %q not supported", id, k.Kdf.Type)
 		}
 		// every usable keyslot needs a digest that names a crypt segment
 		found := false
@@ -266,17 +280,17 @@ func FromJSON(js []byte) (*lukstab.Table, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("luks header: keyslot %s: no digest with a crypt segment", id)
+			return nil, nil, fmt.Errorf("luks header: keyslot %s: no digest with a crypt segment", id)
 		}
 		tab.Keyslots = append(tab.Keyslots, ks)
 	}
 	if len(tab.Keyslots) == 0 {
 		if len(unusable) > 0 {
-			return nil, fmt.Errorf("luks header: no usable keyslot: %s, and wisp-init decrypts keyslots with aes-xts-plain64 only (cryptsetup --keyslot-cipher)", strings.Join(unusable, ", "))
+			return nil, nil, fmt.Errorf("luks header: no usable keyslot: %s, and wisp-init decrypts keyslots with aes-xts-plain64 only (cryptsetup --keyslot-cipher)", strings.Join(unusable, ", "))
 		}
-		return nil, fmt.Errorf("luks header: no usable keyslot")
+		return nil, nil, fmt.Errorf("luks header: no usable keyslot")
 	}
-	return tab, nil
+	return tab, unusable, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
