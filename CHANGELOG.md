@@ -108,6 +108,13 @@
   crypttab entry with the name of its dm-crypt device, which has to name the container the device
   was opened from (cryptsetup's device-mapper UUID says which), or without such an entry that
   container. `key` defaults to `passphrase` only when the root is on dm-crypt.
+- An upgrade of wisp rebuilt the initramfs of every installed kernel, including those another
+  generator made: `update-initramfs -u` built over every image. The first installation builds only
+  the running kernel's and leaves the older kernels their initrd as the way back, as README and
+  wisp-init(7) say; the first upgrade took that way back. `update-initramfs -u`, which the
+  upgrade and the dpkg triggers run, now leaves an image another generator made as it is and says
+  so; it builds where wisp built the image, where there is none, and where the image cannot be
+  read. `-c` and the kernel hooks build as before.
 
 ## 0.5.0 (2026-12-18)
 

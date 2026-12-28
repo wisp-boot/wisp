@@ -154,9 +154,11 @@ and any names that are missing.
 .B update-initramfs
 The initramfs-tools compatible facade.
 .B \-c
-and
+builds;
 .B \-u
-build,
+builds too, but leaves an image another generator made as it is, as
+initramfs-tools updates only its own: that image is the way back the first
+installation keeps;
 .B \-d
 deletes;
 .B \-k

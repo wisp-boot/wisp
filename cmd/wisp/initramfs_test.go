@@ -2,7 +2,15 @@
 
 package main
 
-import "testing"
+import (
+	"bytes"
+	"compress/gzip"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"wisp/internal/initrd"
+)
 
 func TestLeftoverHook(t *testing.T) {
 	cmd := func(args ...string) []byte {
@@ -39,6 +47,52 @@ func TestLeftoverHook(t *testing.T) {
 	} {
 		if got := leftoverHook(c.cmdline, c.self); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestForeignImage(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cpio := func(names ...string) []byte {
+		var es []initrd.Entry
+		for _, n := range names {
+			es = append(es, initrd.Entry{Name: n, Mode: 0o100644, Data: []byte("x")})
+		}
+		return initrd.WriteCpio(es, 0)
+	}
+	zst := func(b []byte) []byte {
+		z, err := initrd.CompressZstd(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return z
+	}
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(cpio("init", "scripts/local"))
+	w.Close()
+	early := cpio("kernel/x86/microcode/GenuineIntel.bin")
+	cases := []struct {
+		name, path string
+		foreign    bool
+	}{
+		{"wisp, zstd", put("wisp", append(append([]byte(nil), early...), zst(cpio("init", "etc/wisp/wisp.conf"))...)), false},
+		{"wisp, module table only", put("table", cpio("init", "lib/modules/9.9.9-test/modules.wisp")), false},
+		{"initramfs-tools, zstd", put("itz", append(append([]byte(nil), early...), zst(cpio("init", "scripts/local", "conf/initramfs.conf"))...)), true},
+		{"initramfs-tools, gzip", put("itg", gz.Bytes()), true},
+		{"missing", filepath.Join(dir, "absent"), false},
+		{"unreadable", put("junk", []byte("not an initramfs")), false},
+	}
+	for _, c := range cases {
+		if got := foreignImage(c.path, "9.9.9-test") != ""; got != c.foreign {
+			t.Errorf("%s: foreign = %v, want %v", c.name, got, c.foreign)
 		}
 	}
 }

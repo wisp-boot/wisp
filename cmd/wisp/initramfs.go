@@ -7,10 +7,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"wisp/internal/initrd"
 )
 
 // leftoverHook recognises the caller of update-initramfs as a kernel hook of
@@ -123,6 +126,12 @@ func updateInitramfs(args []string) int {
 			}
 			continue
 		}
+		if mode == "-u" {
+			if why := foreignImage(out, v); why != "" {
+				fmt.Fprintf(os.Stderr, "update-initramfs: %s %s; left as it is (update-initramfs -c -k %s replaces it)\n", out, why, v)
+				continue
+			}
+		}
 		bargs := []string{"-k", v, "-o", out}
 		if verbose {
 			bargs = append(bargs, "-v")
@@ -132,6 +141,32 @@ func updateInitramfs(args []string) int {
 		}
 	}
 	return rc
+}
+
+// foreignImage says why update-initramfs -u leaves an image as it is:
+// another generator made it. That image is the way back when wisp does not
+// boot the machine (the first installation builds the running kernel's
+// only), and initramfs-tools' -u, too, updates only what it made. "" for an
+// image wisp built, for a missing one (a kernel without an initramfs cannot
+// boot an encrypted root), and for one that cannot be read as an initramfs
+// (a build of wisp's that power loss cut short is better replaced).
+func foreignImage(path, kernel string) string {
+	img, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	_, main, err := initrd.Split(img)
+	if errors.Is(err, initrd.ErrForeign) {
+		return "was made by another generator"
+	}
+	if err != nil {
+		return ""
+	}
+	entries, _, err := initrd.ReadCpio(main)
+	if err != nil || isWisp(entries, kernel) {
+		return ""
+	}
+	return "was made by another generator"
 }
 
 // kernelHook mirrors the initramfs-tools hook contract: $1 is the version,
