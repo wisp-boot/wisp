@@ -198,7 +198,8 @@ func cmdBuild(args []string) int {
 		blob = append(append([]byte(nil), res.Early...), blob...)
 	}
 	tmp := o.output + ".new"
-	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
+	if err := writeSynced(tmp, blob, 0o600); err != nil {
+		os.Remove(tmp)
 		return die("build: %v", err)
 	}
 	if err := os.Rename(tmp, o.output); err != nil {
@@ -223,6 +224,26 @@ func cmdBuild(args []string) int {
 		fmt.Fprintf(os.Stderr, "boot list (wisp-init loads these first, with their dependencies): %s\n", strings.Join(res.Resolution.Load, " "))
 	}
 	return 0
+}
+
+// writeSynced writes a file and flushes it to the disk before it is closed,
+// so that the rename that puts it in place cannot, after a power loss, leave
+// an empty or partly written initramfs under the final name (ext4 guards
+// against that for a rename over a file, other file systems do not).
+func writeSynced(path string, b []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func cmdManifest(args []string) int {

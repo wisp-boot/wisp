@@ -141,6 +141,9 @@
   them as a note: a passphrase in a keyslot encrypted with anything but `aes-xts-plain64` (made
   with `--keyslot-cipher serpent-xts-plain64`, say) does not open the container at boot, and until
   now nothing said so before the boot.
+- `wisp build` flushes the new image to the disk before it renames it over the old one. Only the
+  directory was flushed, so after a power loss at the wrong moment a file system other than ext4
+  could leave an empty initramfs under the final name.
 
 ## 0.5.0 (2026-12-18)
 
