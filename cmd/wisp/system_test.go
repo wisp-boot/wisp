@@ -149,3 +149,52 @@ func TestConfiguredRootFS(t *testing.T) {
 		}
 	}
 }
+
+func TestRootContainer(t *testing.T) {
+	const rootUUID = "4d7e2b1c-8394-4943-8b24-0c7c1e7c9d07"
+	crypt := &dmInfo{name: "dm_crypt-0", uuid: "CRYPT-LUKS2-4d7e2b1c839449438b240c7c1e7c9d07-dm_crypt-0"}
+	uuidOf := func(src string) (string, error) { return strings.ToLower(strings.TrimPrefix(src, "UUID=")), nil }
+	data := crypttabEntry{target: "data", source: "UUID=11111111-2222-3333-4444-555555555555", options: "luks"}
+	root := crypttabEntry{target: "dm_crypt-0", source: "UUID=" + rootUUID, options: "luks,discard"}
+	// a data disk listed first is not the root's container
+	if u, err := rootContainer("passphrase", []crypttabEntry{data, root}, crypt, uuidOf); err != nil || u != rootUUID {
+		t.Errorf("data disk first: %q %v", u, err)
+	}
+	// no entry for the root: the device-mapper UUID says which container
+	if u, err := rootContainer("passphrase", []crypttabEntry{data}, crypt, uuidOf); err != nil || u != rootUUID {
+		t.Errorf("no root entry: %q %v", u, err)
+	}
+	// an entry of that name naming another container contradicts the running system
+	wrong := crypttabEntry{target: "dm_crypt-0", source: data.source}
+	if _, err := rootContainer("passphrase", []crypttabEntry{wrong}, crypt, uuidOf); err == nil {
+		t.Error("contradicting entry: expected an error")
+	}
+	// a mapping without cryptsetup's UUID (set up by hand): the entry decides
+	bare := &dmInfo{name: "dm_crypt-0"}
+	if u, err := rootContainer("passphrase", []crypttabEntry{data, root}, bare, uuidOf); err != nil || u != rootUUID {
+		t.Errorf("bare mapping: %q %v", u, err)
+	}
+	if _, err := rootContainer("passphrase", []crypttabEntry{data}, bare, uuidOf); err == nil {
+		t.Error("bare mapping without entry: expected an error")
+	}
+	// the root not on dm-crypt: a LUKS entry in crypttab is no reason to unlock anything
+	if _, err := rootContainer("passphrase", []crypttabEntry{data}, nil, uuidOf); err == nil {
+		t.Error("plain root: expected an error")
+	}
+}
+
+func TestLuksUUIDFromDM(t *testing.T) {
+	for in, want := range map[string]string{
+		"CRYPT-LUKS2-4d7e2b1c839449438b240c7c1e7c9d07-dm_crypt-0": "4d7e2b1c-8394-4943-8b24-0c7c1e7c9d07",
+		"CRYPT-LUKS2-4D7E2B1C839449438B240C7C1E7C9D07-x":          "4d7e2b1c-8394-4943-8b24-0c7c1e7c9d07",
+		"CRYPT-LUKS1-4d7e2b1c839449438b240c7c1e7c9d07-x":          "",
+		"CRYPT-PLAIN-swap": "",
+		"CRYPT-LUKS2-4d7e2b1c839449438b240c7c1e7c9d0z-x": "",
+		"": "",
+	} {
+		got, ok := luksUUIDFromDM(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("luksUUIDFromDM(%q) = %q %v, want %q", in, got, ok, want)
+		}
+	}
+}

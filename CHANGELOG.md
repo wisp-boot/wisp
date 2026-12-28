@@ -100,6 +100,14 @@
   superblock; when it cannot read the device, the boot list holds the drivers of ext4, xfs and
   btrfs. The superblock probe moved from cmd/wisp-init to internal/fsprobe, unchanged, so that
   builder and init read the same fields.
+- With more than one container in `/etc/crypttab` the builder took the first LUKS entry for
+  `luks.uuid`, and the name of the running root's dm-crypt device for `luks.name`. A data disk
+  listed before the root's container was opened under the root's name at boot, and the boot
+  halted; with an unencrypted root and an encrypted disk in crypttab the init asked for that
+  disk's passphrase. Since 0.1.0. The builder now takes the container the running root is on: the
+  crypttab entry with the name of its dm-crypt device, which has to name the container the device
+  was opened from (cryptsetup's device-mapper UUID says which), or without such an entry that
+  container. `key` defaults to `passphrase` only when the root is on dm-crypt.
 
 ## 0.5.0 (2026-12-18)
 

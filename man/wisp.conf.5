@@ -33,20 +33,24 @@ archive (the systemd-stub credential convention); the file is unlinked after
 reading, and when it is missing the passphrase prompt is the recovery path.
 Any other
 .I name
-is a key provider, see below. Default: passphrase when
+is a key provider, see below. Default: passphrase when the running root
+file system is on dm-crypt, none otherwise; an entry in
 .I /etc/crypttab
-has a LUKS entry, none otherwise.
+for another container (a data disk) does not count.
 .TP
 .BI luks.uuid " = " uuid
-The LUKS2 container. Taken from the first LUKS entry of
+The LUKS2 container. Taken when absent from the container the running root
+file system is on: the entry of
 .I /etc/crypttab
-when absent.
+with the name of its dm-crypt device, which has to name the container that
+device was opened from, or without such an entry that container. Has to be
+set when the root is not on dm-crypt and
+.B key
+is not none.
 .TP
 .BI luks.name " = " name
 The device-mapper name of the opened container. Taken from the running
-system or from
-.I /etc/crypttab
-when absent; default
+system when absent; default
 .BR root .
 .TP
 .BI luks.header " = " path

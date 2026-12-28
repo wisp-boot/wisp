@@ -52,6 +52,53 @@ func readCrypttab(path string) ([]crypttabEntry, error) {
 	return out, sc.Err()
 }
 
+// rootContainer returns the UUID of the LUKS2 container the running root
+// file system is on: the container its dm-crypt device was opened from.
+// cryptsetup names it in the device-mapper UUID (CRYPT-LUKS2-<uuid without
+// dashes>-<name>); a crypttab entry with the device's name must name the same
+// container. Other entries of crypttab are other containers (a data disk, a
+// swap with a random key) and play no part. Without a dm-crypt device under
+// the root there is nothing to take; wisp.conf has to say which container.
+func rootContainer(key string, entries []crypttabEntry, crypt *dmInfo, uuidOf func(string) (string, error)) (string, error) {
+	if crypt == nil {
+		return "", fmt.Errorf("key=%s, but the root file system is not on dm-crypt; set luks.uuid in wisp.conf", key)
+	}
+	fromDM, haveDM := luksUUIDFromDM(crypt.uuid)
+	for _, e := range entries {
+		if e.target != crypt.name {
+			continue
+		}
+		u, err := uuidOf(e.source)
+		if err != nil {
+			return "", fmt.Errorf("crypttab %s: %w", e.source, err)
+		}
+		if haveDM && u != fromDM {
+			return "", fmt.Errorf("/etc/crypttab names %s for %s, but %s was opened from the LUKS container %s", e.source, crypt.name, crypt.name, fromDM)
+		}
+		return u, nil
+	}
+	if haveDM {
+		return fromDM, nil
+	}
+	return "", fmt.Errorf("the root's dm-crypt device %s is not a LUKS2 container opened by cryptsetup (device-mapper UUID %q) and /etc/crypttab has no entry %s; set luks.uuid in wisp.conf", crypt.name, crypt.uuid, crypt.name)
+}
+
+// luksUUIDFromDM reads the container UUID from the device-mapper UUID that
+// cryptsetup gives a LUKS2 mapping: CRYPT-LUKS2-<32 hex digits>-<name>.
+func luksUUIDFromDM(dmUUID string) (string, bool) {
+	rest, ok := strings.CutPrefix(dmUUID, "CRYPT-LUKS2-")
+	if !ok || len(rest) < 33 || rest[32] != '-' {
+		return "", false
+	}
+	h := strings.ToLower(rest[:32])
+	for _, c := range h {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return "", false
+		}
+	}
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], true
+}
+
 // luksUUIDOf resolves a crypttab source to the container UUID.
 func luksUUIDOf(source string) (string, error) {
 	if u, ok := strings.CutPrefix(source, "UUID="); ok {

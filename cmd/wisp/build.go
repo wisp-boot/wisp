@@ -376,46 +376,30 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 		}
 		conf[k] = v
 	}
-	entries, _ := readCrypttab("/etc/crypttab")
-	var luksEntry *crypttabEntry
-	for i := range entries {
-		e := entries[i]
-		if e.options == "" || strings.Contains(e.options, "luks") {
-			luksEntry = &e
-			break
-		}
+	lay, err := inspectRoot()
+	if err != nil {
+		return nil, nil, err
 	}
 	key := conf["key"]
 	if key == "" {
-		if luksEntry == nil {
+		if lay.crypt == nil {
 			key = "none"
 		} else {
 			key = "passphrase"
 		}
 		set("key", key)
 	}
-	lay, err := inspectRoot()
-	if err != nil {
-		return nil, nil, err
-	}
 	if key != "none" {
 		if conf["luks.uuid"] == "" {
-			if luksEntry == nil {
-				return nil, nil, fmt.Errorf("key=%s but no LUKS entry in /etc/crypttab and no luks.uuid in wisp.conf", key)
-			}
-			u, err := luksUUIDOf(luksEntry.source)
+			entries, _ := readCrypttab("/etc/crypttab")
+			u, err := rootContainer(key, entries, lay.crypt, luksUUIDOf)
 			if err != nil {
-				return nil, nil, fmt.Errorf("crypttab %s: %w", luksEntry.source, err)
+				return nil, nil, err
 			}
 			set("luks.uuid", u)
 		}
-		if conf["luks.name"] == "" {
-			switch {
-			case lay.crypt != nil:
-				set("luks.name", lay.crypt.name)
-			case luksEntry != nil:
-				set("luks.name", luksEntry.target)
-			}
+		if conf["luks.name"] == "" && lay.crypt != nil {
+			set("luks.name", lay.crypt.name)
 		}
 	} else if lay.crypt != nil {
 		return nil, nil, fmt.Errorf("key=none but the root file system is on dm-crypt (%s)", lay.crypt.name)
