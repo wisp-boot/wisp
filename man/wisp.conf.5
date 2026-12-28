@@ -63,10 +63,15 @@ The builder puts the driver
 in the boot list, see
 .BR wisp (8);
 it has to be built into the kernel or a module of the archive. Without
-.B root
-and
 .B rootfstype
-the type is the one the running system has mounted.
+the builder takes the type the root will have: the one the running system
+has mounted when
+.B root
+is absent or names the mounted device (by path or by UUID), otherwise the one
+in the superblock of the device
+.B root
+names. When that device cannot be read at build time, the boot list holds
+the drivers of ext4, xfs and btrfs.
 .TP
 .BI keymap " = system | none | " layout [: variant ]
 The console keyboard layout for the passphrase and provider prompts.

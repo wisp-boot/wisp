@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,46 @@ func TestKindFrom(t *testing.T) {
 		}
 		if err != nil || got != c.want {
 			t.Errorf("%s: %q %v, want %q", c.name, got, err, c.want)
+		}
+	}
+}
+
+// superblockImage writes a file with the superblock fields fsprobe reads.
+func superblockImage(t *testing.T, fstype string, uuid [16]byte) string {
+	t.Helper()
+	b := make([]byte, 65536+4096)
+	switch fstype {
+	case "ext4":
+		binary.LittleEndian.PutUint16(b[1024+0x38:], 0xEF53)
+		copy(b[1024+0x68:], uuid[:])
+	case "xfs":
+		copy(b, "XFSB")
+		copy(b[0x20:], uuid[:])
+	case "btrfs":
+		copy(b[65536+0x40:], "_BHRfS_M")
+		copy(b[65536+0x20:], uuid[:])
+	}
+	p := filepath.Join(t.TempDir(), fstype+".img")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestConfiguredRootFS(t *testing.T) {
+	u := [16]byte{0xc3, 0x32, 0xcc, 0xed, 0x65, 0x32, 0x4b, 0xcc, 0x88, 0xc0, 0x9f, 0xdd, 0x14, 0x0f, 0x49, 0x2b}
+	running := &rootLayout{device: superblockImage(t, "btrfs", u), fstype: "btrfs"}
+	other := superblockImage(t, "xfs", [16]byte{1})
+	cases := []struct{ root, want string }{
+		{other, "xfs"}, // another device: its superblock
+		{"UUID=C332CCED-6532-4BCC-88C0-9FDD140F492B", "btrfs"}, // the running root by UUID
+		{"UUID=00000000-0000-0000-0000-000000000000", ""},      // nothing to read: unknown
+		{filepath.Join(t.TempDir(), "absent"), ""},             // absent now: unknown
+		{superblockImage(t, "ext4", [16]byte{2}), "ext4"},      // ext of any version is ext4
+	}
+	for _, c := range cases {
+		if got := configuredRootFS(c.root, running); got != c.want {
+			t.Errorf("configuredRootFS(%q) = %q, want %q", c.root, got, c.want)
 		}
 	}
 }

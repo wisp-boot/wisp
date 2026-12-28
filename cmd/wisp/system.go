@@ -15,6 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
+	"wisp/internal/fsprobe"
 	"wisp/internal/luks"
 )
 
@@ -221,6 +224,35 @@ func inspectRoot() (*rootLayout, error) {
 	}
 	lay.lvmTab += strings.Join(lines, "\n") + "\n"
 	return lay, nil
+}
+
+// configuredRootFS returns the type wisp-init will find for the root that
+// wisp.conf names, as far as the builder can tell: the type of the root
+// mounted now when root names that device (the same device number, or for
+// UUID= the same file system UUID); else the type in the superblock of the
+// device root names; else "", when that device cannot be read now.
+func configuredRootFS(root string, lay *rootLayout) string {
+	cur := func() string { return probedAs(lay.fstype) }
+	if u, ok := strings.CutPrefix(root, "UUID="); ok {
+		u = strings.ToLower(u)
+		if lay.device != "" {
+			if _, uu, err := fsprobe.Probe(lay.device); err == nil && uu == u {
+				return cur()
+			}
+		}
+		root = "/dev/disk/by-uuid/" + u
+	} else if lay.device != "" {
+		var a, b unix.Stat_t
+		if unix.Stat(root, &a) == nil && unix.Stat(lay.device, &b) == nil &&
+			a.Mode&unix.S_IFMT == unix.S_IFBLK && b.Mode&unix.S_IFMT == unix.S_IFBLK && a.Rdev == b.Rdev {
+			return cur()
+		}
+	}
+	t, _, err := fsprobe.Probe(root)
+	if err != nil {
+		return ""
+	}
+	return t
 }
 
 // dmTable runs `dmsetup table`; a variable so that tests can replace it.

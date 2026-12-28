@@ -127,6 +127,11 @@ var defaultModules = []string{
 	"-dir:kernel/zfs",
 }
 
+// unknownRootLoad is the root's part of the boot list when the builder cannot
+// tell the root's type (configuredRootFS): the drivers of every type
+// wisp-init mounts, so that the one the root has is there.
+var unknownRootLoad = []string{"fs-ext4", "fs-xfs", "fs-btrfs"}
+
 type buildOpts struct {
 	kernel   string
 	output   string
@@ -416,9 +421,12 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 		return nil, nil, fmt.Errorf("key=none but the root file system is on dm-crypt (%s)", lay.crypt.name)
 	}
 	facts := &bootFacts{key: key}
-	if conf["root"] == "" && lay.device != "" {
+	switch {
+	case conf["root"] == "" && lay.device != "":
 		set("root", lay.device)
 		facts.rootFS = probedAs(lay.fstype) // the root the builder recorded is the one mounted now
+	case conf["root"] != "":
+		facts.rootFS = configuredRootFS(conf["root"], lay)
 	}
 	if t := conf["rootfstype"]; t != "" {
 		facts.rootFS = t
@@ -538,6 +546,8 @@ func assemble(kernel, stage string) (*initrd.Manifest, *bootFacts, error) {
 	m.Load = load
 	if facts.rootFS != "" {
 		m.Load = append(m.Load, "fs-"+facts.rootFS)
+	} else {
+		m.Load = append(m.Load, unknownRootLoad...)
 	}
 
 	// 5. a key provider and its configuration

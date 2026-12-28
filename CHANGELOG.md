@@ -92,6 +92,14 @@
   with swap active and the devices' udev properties as initramfs-tools leaves them. Ubuntu's
   installation, with a swap file, had the same disabled devices without a visible effect. wisp-init
   also says now when moving `/proc`, `/sys`, `/dev` or `/run` into the root fails.
+- `root` set in wisp.conf without `rootfstype` left the root file system's driver out of the boot
+  list, and `wisp build` did not refuse: the builder took the type only from the running root
+  when it filled in `root` itself. Where the driver is a module (ext4 on Debian, xfs and btrfs on
+  Ubuntu) the boot halted at the mount. The builder now takes the type of the root `root` names:
+  the running root's type when it is that device (by path or UUID), else the type in the device's
+  superblock; when it cannot read the device, the boot list holds the drivers of ext4, xfs and
+  btrfs. The superblock probe moved from cmd/wisp-init to internal/fsprobe, unchanged, so that
+  builder and init read the same fields.
 
 ## 0.5.0 (2026-12-18)
 

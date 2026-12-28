@@ -168,7 +168,9 @@ The exception is the boot list: what the way to the root needs and no device ask
 kernel would request it from a modprobe the initramfs does not have. The builder names it in the
 manifest's `[load]` section, as the kernel would ask for it: the crypto algorithms of the LUKS
 segment's cipher (for `aes-xts-plain64`: `crypto-xts(aes)`, `crypto-xts`, `crypto-ecb(aes)`,
-`crypto-ecb`, `crypto-aes`) and the root file system's driver (`fs-ext4`). The build resolves each
+`crypto-ecb`, `crypto-aes`) and the root file system's driver (`fs-ext4`). With `root` set in wisp.conf
+the type is that of the named device; when the builder cannot read it, the list holds the drivers
+of ext4, xfs and btrfs. The build resolves each
 name to a module of the archive by its `alias=` patterns, or to nothing when the kernel has it
 built in; of several modules it takes the generic one over the one for a CPU feature
 (`crc32c_generic`, not `crc32c_intel`), which the coldplug loads anyway where the CPU has the
