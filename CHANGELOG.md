@@ -131,6 +131,12 @@
   runs on the built-in simpledrm. With the blacklist above they were already kept from
   loading; now they are not in the archive either. The only one with a use there, `xen-fbfront`
   (the graphical console of a Xen guest), goes too.
+- The builder reads the modules' `.modinfo` in parallel, one worker per thread. Reading one means
+  decompressing the whole module, and xz in pure Go is slow: resolving the default selection
+  against Debian 13's tree took 25 to 29 s on the release laptop (8 threads, another process busy
+  on one), now 6 to 7 s; Ubuntu's 7.0 tree 2.5 s, now 0.7 s. The result is the same: the walk
+  that orders the modules is unchanged and takes what was read ahead. `wisp check` builds every
+  kernel's initramfs daily and after every package run.
 
 ## 0.5.0 (2026-12-18)
 

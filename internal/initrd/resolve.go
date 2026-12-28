@@ -5,8 +5,10 @@ package initrd
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"wisp/internal/kmod"
 	"wisp/internal/modtab"
@@ -102,16 +104,13 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 
 	info := map[string]*modtab.Module{}
 	fw := map[string][]string{}
-	// deps reads a module's .modinfo once: depends= drives the resolution,
+	// read reads a module's .modinfo: depends= drives the resolution,
 	// softdep=, alias= and firmware= are kept for the table and the firmware
 	// set, which hold the emitted modules only.
-	deps := func(key string) ([]string, error) {
-		if m, ok := info[key]; ok {
-			return m.Depends, nil
-		}
+	read := func(key string) (*modtab.Module, []string, error) {
 		elf, err := kmod.Decompress(tree.Path(key))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", tree.Index[key], err)
+			return nil, nil, fmt.Errorf("%s: %w", tree.Index[key], err)
 		}
 		m := &modtab.Module{Key: key, Path: tree.Index[key], Aliases: kmod.Aliases(elf)}
 		for _, d := range kmod.Depends(elf) {
@@ -119,10 +118,34 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 		}
 		sort.Strings(m.Depends)
 		m.SoftPre, m.SoftPost = kmod.Softdep(elf) // raw names, resolved once the emitted set is known
-		info[key] = m
-		fw[key] = kmod.Values(elf, "firmware")
+		return m, kmod.Values(elf, "firmware"), nil
+	}
+	// deps reads a module's .modinfo once.
+	deps := func(key string) ([]string, error) {
+		if m, ok := info[key]; ok {
+			return m.Depends, nil
+		}
+		m, f, err := read(key)
+		if err != nil {
+			return nil, err
+		}
+		info[key], fw[key] = m, f
 		return m.Depends, nil
 	}
+	// Reading a .modinfo means decompressing the whole module, which for xz
+	// in pure Go is slow: 14 s per build for Debian 13's tree on one core.
+	// The modules the walk below starts from, the named and the
+	// directory-selected ones, are therefore read ahead in parallel. The walk
+	// takes them from info in its own order and finds what it would have
+	// read, so the result is the same. A module that cannot be read is left
+	// to the walk, which reports it as before.
+	var ahead []string
+	for _, n := range names {
+		if _, ok := tree.Index[kmod.Key(n)]; ok {
+			ahead = append(ahead, kmod.Key(n))
+		}
+	}
+	readAhead(append(ahead, dirKeys...), read, info, fw)
 
 	// lacks returns what stands between a module and being loadable: the keys
 	// in its dependency closure that are neither a module of the tree nor
@@ -230,6 +253,48 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 	sort.Strings(res.Firmware)
 	sort.Slice(res.Table, func(i, j int) bool { return res.Table[i].Key < res.Table[j].Key })
 	return res, nil
+}
+
+// readAhead reads the .modinfo of keys with as many workers as Go runs
+// threads and stores what it read in info and fw. Keys that fail are left
+// out; so are keys already in info.
+func readAhead(keys []string, read func(string) (*modtab.Module, []string, error), info map[string]*modtab.Module, fw map[string][]string) {
+	var todo []string
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if _, ok := info[k]; !ok && !seen[k] {
+			seen[k] = true
+			todo = append(todo, k)
+		}
+	}
+	type result struct {
+		m  *modtab.Module
+		fw []string
+	}
+	out := make([]result, len(todo))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				if m, f, err := read(todo[i]); err == nil {
+					out[i] = result{m, f}
+				}
+			}
+		}()
+	}
+	for i := range todo {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	for i, k := range todo {
+		if out[i].m != nil {
+			info[k], fw[k] = out[i].m, out[i].fw
+		}
+	}
 }
 
 // AlwaysLoad heads every boot list: wisp-init opens LUKS through
