@@ -145,9 +145,9 @@ the old frame buffer drivers (video/fbdev), which Ubuntu's kernel package
 and udev blacklist, and GPUs: as in
 Ubuntu's own initramfs the console
 before the passphrase prompt runs on the firmware frame buffer (built-in
-simpledrm), and the real GPU driver comes with the system. About 3200
-modules, 53 MB compressed, plus the firmware the selected modules name
-(about 17 MB) on an Ubuntu kernel. Nothing is detected from the running machine.
+simpledrm), and the real GPU driver comes with the system. About 3100
+modules, 54 MB compressed, plus the firmware the selected modules name
+(about 9 MB) on Ubuntu's 7.0 kernel. Nothing is detected from the running machine.
 .PP
 Modules are loaded at boot only when their alias matches present hardware, so
 declaring many costs archive size, not boot time. The exception is the boot

@@ -8,8 +8,12 @@
   too. On a Debian kernel ext4, xts, ecb and crc32c are modules, so 0.5.0 refused to build there
   (its rule that the root file system's driver be built in), and an archive built by hand halted at
   the mount. The guided encrypted installation of Debian 12.15 and 13.8 (LUKS2 with
-  `aes-xts-plain64` and argon2id, LVM, ext4) was installed, switched to wisp, rebooted and given a
-  new kernel in QEMU; the kernel hook built once, `wisp check` found nothing.
+  `aes-xts-plain64` and argon2id, LVM, ext4, swap on LVM) was installed in QEMU and given the
+  newest kernel of its release, then switched to wisp: the installation built the running
+  kernel's initramfs and left the newer kernel's to initramfs-tools, an upgrade of wisp left it
+  too, the kernel hook built it once on a reinstallation of that kernel, and the newer kernel
+  booted with swap active and without a timeout; `wisp check` and `dpkg --audit` found nothing.
+  Images: Debian 12 1629 modules, 54 MB; Debian 13 1701 modules, 58 MB.
 - **wisp-init changed.** It loads the boot list from the module table before the coldplug, where it
   loaded dm_mod and dm_crypt by name until now; the rest is as before. The boot list is what the way
   to the root needs and no device asks for: dm_mod and dm_crypt, the modules of the LUKS cipher's
@@ -144,6 +148,10 @@
 - `wisp build` flushes the new image to the disk before it renames it over the old one. Only the
   directory was flushed, so after a power loss at the wrong moment a file system other than ext4
   could leave an empty initramfs under the final name.
+- Not changed yet: the unpacked initramfs stays in memory after the switch to the root file
+  system, as wisp-init deletes nothing before it (about 90 MB on Ubuntu's 7.0 kernel, 180 MB on
+  Debian 12, whose modules are not compressed). Planned for 0.6.1: deleting files in PID 1 next
+  to the mounted root wants its own release.
 
 ## 0.5.0 (2026-12-18)
 
