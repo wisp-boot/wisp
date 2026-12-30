@@ -42,8 +42,9 @@ func (r *Result) SHA256() string {
 // resolved modules copied verbatim under lib/modules/<kernel>/ (never
 // stripped or recompressed, that would break bit-reproducibility against the
 // package); the module table modules.wisp (modtab) with the emitted modules'
-// depends=, softdep= and alias=, the kernel's builtin list and the boot list
-// (AlwaysLoad and the [load] names, see BootList); and the declared [files].
+// depends=, softdep= and alias= (none for the modules in Resolution.Pulled),
+// the kernel's builtin list and the boot list (AlwaysLoad and the [load]
+// names, see BootList); and the declared [files].
 // The [cmdline] is not placed in the archive: the kernel receives it from the
 // boot entry and the initrd reads /proc/cmdline.
 func Build(m *Manifest, modulesRoot string) (*Result, error) {
@@ -83,7 +84,7 @@ func Build(m *Manifest, modulesRoot string) (*Result, error) {
 	// without opening one (modtab); the kernel's whole builtin list, so that a
 	// depends= on a builtin module is recognised as satisfied
 	res.Load, res.Unserved = BootList(append(append([]string(nil), AlwaysLoad...), m.Load...), res, tree)
-	tab := modtab.Table{Modules: res.Table, Load: res.Load}
+	tab := modtab.Table{Modules: withoutAliases(res.Table, res.Pulled), Load: res.Load}
 	for k := range tree.Builtin {
 		tab.Builtin = append(tab.Builtin, k)
 	}
@@ -314,4 +315,26 @@ func CompressZstd(b []byte) ([]byte, error) {
 	out := enc.EncodeAll(b, make([]byte, 0, len(b)/3))
 	enc.Close()
 	return out, nil
+}
+
+// withoutAliases returns table with the alias patterns of the given keys
+// cleared, for the module table in the archive: the coldplug never loads
+// those modules on a device match. table itself keeps them, since BootList
+// and the builder's checks resolve names against every emitted module.
+func withoutAliases(table []modtab.Module, keys []string) []modtab.Module {
+	if len(keys) == 0 {
+		return table
+	}
+	drop := map[string]bool{}
+	for _, k := range keys {
+		drop[k] = true
+	}
+	out := make([]modtab.Module, len(table))
+	for i, m := range table {
+		if drop[m.Key] {
+			m.Aliases = nil
+		}
+		out[i] = m
+	}
+	return out
 }

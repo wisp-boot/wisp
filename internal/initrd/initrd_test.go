@@ -355,6 +355,80 @@ func TestResolveSelectorsAndBuild(t *testing.T) {
 	}
 }
 
+// A cutout holds against dependencies: a module that only a dependency
+// brings in from an excluded subtree is in the archive and in Pulled, and the
+// archive's module table carries no alias patterns for it, so the coldplug
+// never loads it for a device of its own. Named, it keeps them; outside any
+// cutout, as with uas and usb-storage, nothing changes; and the resolution's
+// own table keeps every alias for BootList and the checks.
+func TestResolvePulledFromCutoutLoadOnlyAsDependency(t *testing.T) {
+	root := t.TempDir()
+	const ver = "9.9.9-test"
+	mod := filepath.Join(root, ver)
+	mk := func(rp, deps string, extra ...string) { makeKo(t, filepath.Join(mod, rp), deps, extra...) }
+	mk("kernel/drivers/vfio/pci/gpu-vfio-pci.ko", "gpu", "alias=vfio_pci:v00008086d000064A0sv*sd*bc*sc*i*")
+	mk("kernel/drivers/gpu/drm/gpu/gpu.ko", "drm-helper", "alias=pci:v00008086d000064A0sv*sd*bc*sc*i*")
+	mk("kernel/drivers/gpu/drm/drm-helper.ko", "")
+	mk("kernel/drivers/usb/storage/usb-storage.ko", "", "alias=usb:v*p*d*dc*dsc*dp*ic08isc06ip50in*")
+	mk("kernel/drivers/usb/storage/uas.ko", "usb-storage", "alias=usb:v*p*d*dc*dsc*dp*ic08isc06ip62in*")
+	initPath := filepath.Join(root, "init")
+	os.WriteFile(initPath, []byte("#!/bin/sh\n"), 0o755)
+
+	table := func(entries ...string) (*Result, map[string]string) {
+		t.Helper()
+		m := &Manifest{Kernel: ver, Dir: root, Modules: entries, Files: []FileSpec{{Archive: "/init", Source: initPath}}}
+		r, err := Build(m, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aliases := map[string]string{}
+		for _, x := range readCpio(t, r.Cpio) {
+			if x.name != "lib/modules/"+ver+"/"+modtab.Name {
+				continue
+			}
+			tab, err := modtab.Parse(x.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range tab.Modules {
+				aliases[m.Key] = strings.Join(m.Aliases, " ")
+			}
+		}
+		return r, aliases
+	}
+
+	r, got := table("+dir:kernel", "-dir:kernel/drivers/gpu")
+	if !reflect.DeepEqual(r.Resolution.Pulled, []string{"drm_helper", "gpu"}) {
+		t.Fatalf("pulled: %v", r.Resolution.Pulled)
+	}
+	want := map[string]string{
+		"gpu_vfio_pci": "vfio_pci:v00008086d000064A0sv*sd*bc*sc*i*",
+		"gpu":          "", // in the archive, loads with gpu_vfio_pci only
+		"drm_helper":   "",
+		"usb_storage":  "usb:v*p*d*dc*dsc*dp*ic08isc06ip50in*",
+		"uas":          "usb:v*p*d*dc*dsc*dp*ic08isc06ip62in*",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("aliases in the archive\n got %v\nwant %v", got, want)
+	}
+	for _, m := range r.Resolution.Table {
+		if m.Key == "gpu" && len(m.Aliases) != 1 {
+			t.Fatalf("the resolution's table lost gpu's aliases: %+v", m)
+		}
+	}
+
+	// named, the driver is selected: it keeps its aliases, its helper does not
+	r, got = table("+dir:kernel", "-dir:kernel/drivers/gpu", "gpu")
+	if !reflect.DeepEqual(r.Resolution.Pulled, []string{"drm_helper"}) || got["gpu"] == "" {
+		t.Fatalf("named: pulled %v, gpu aliases %q", r.Resolution.Pulled, got["gpu"])
+	}
+	// names alone cut nothing out: dependencies keep their aliases
+	r, got = table("uas", "gpu_vfio_pci")
+	if len(r.Resolution.Pulled) != 0 || got["usb_storage"] == "" || got["gpu"] == "" {
+		t.Fatalf("names only: pulled %v, aliases %v", r.Resolution.Pulled, got)
+	}
+}
+
 // A directory selector takes what the tree can load: a selected module whose
 // dependency closure reaches something that is neither a module nor builtin
 // is left out and reported, nothing is pulled in on its behalf, and neither

@@ -30,6 +30,9 @@ package main
 //     has devtmpfs, dm_mod and dm_crypt are at hand, and the driver of ext4
 //     and the algorithms of the cipher are built in or in the boot list.
 //   - The drivers of xfs and btrfs are built in or in the archive.
+//   - No GPU driver can load before the root file system is mounted: a module
+//     under kernel/drivers/gpu that the archive holds as a dependency has no
+//     alias patterns in its module table (internal/initrd/resolve.go).
 //   - Two builds give the same bytes.
 
 import (
@@ -42,6 +45,7 @@ import (
 
 	"wisp/internal/initrd"
 	"wisp/internal/kmod"
+	"wisp/internal/modtab"
 )
 
 // matrixNeeds: the modules without which the usual ways to the root file
@@ -130,11 +134,36 @@ func TestMatrix(t *testing.T) {
 		}
 	}
 
+	var gpu int
+	if entries, _, err := initrd.ReadCpio(a.Cpio); err != nil {
+		t.Fatal(err)
+	} else {
+		var table *modtab.Table
+		for _, e := range entries {
+			if e.Name == "lib/modules/"+kernel+"/"+modtab.Name {
+				if table, err = modtab.Parse(e.Data); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if table == nil {
+			t.Fatalf("the archive has no %s", modtab.Name)
+		}
+		for _, m := range table.Modules {
+			if strings.HasPrefix(m.Path, "kernel/drivers/gpu/") {
+				gpu++
+				if len(m.Aliases) > 0 {
+					t.Errorf("%s would load for a device before the root file system is mounted (alias %s)", m.Path, m.Aliases[0])
+				}
+			}
+		}
+	}
+
 	var left []string
 	for _, s := range a.Resolution.Skipped {
 		left = append(left, s.Path+" needs "+strings.Join(s.Lacks, ", "))
 	}
-	summary := fmt.Sprintf("%d of %d modules", len(res.Order), len(tree.Index))
+	summary := fmt.Sprintf("%d of %d modules (%d only as dependencies, %d of them GPU)", len(res.Order), len(tree.Index), len(res.Pulled), gpu)
 	summary += ", boot list " + strings.Join(a.Resolution.Load, " ")
 	if len(left) > 0 {
 		summary += fmt.Sprintf(", %d left out (%s)", len(left), strings.Join(left, "; "))

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- The GPU driver no longer loads before the passphrase prompt on Ubuntu's 7.0 kernel. GPU drivers
+  were meant to stay out of the archive (`-dir:kernel/drivers/gpu` in the default selection), but
+  a cutout shaped only the top-level set: xe-vfio-pci, a VFIO variant driver, depends on the xe GPU
+  driver, so xe and nine DRM helpers came in as its dependencies, and the coldplug loaded xe for
+  the laptop's GPU by xe's own aliases. The screen went dark for two seconds while xe took over
+  from simpledrm, and a GPU driver that fails after that takeover, for want of firmware, say,
+  leaves the screen dark at the prompt. Now a module that only a dependency brings in from an
+  excluded subtree is placed without alias patterns in the module table: it loads with the module
+  that needs it and never for a device of its own. Named in `/etc/wisp/modules`, it keeps them.
+  The same held for other drivers in excluded subtrees that a selected module depends on: on
+  Ubuntu's 7.0 kernel NIC drivers such as mlx5_core and cxgb4 (pulled in by fwctl, vDPA, SCSI and
+  iSCSI target drivers), the AMD crypto coprocessor driver ccp (kvm-amd, amdtee) and usb-ljca (its
+  GPIO, I2C and SPI drivers); on Ubuntu's 6.11 and 6.14 OEM kernels nine and ten GPU modules. The
+  table's format and wisp-init are unchanged. `make matrix` checks now that no module under
+  `kernel/drivers/gpu` has alias patterns in the archive's table: so on all 16 trees of Ubuntu
+  24.04's generic and OEM kernels and Debian 12's and 13's.
 ## 0.6.0 (2026-12-28)
 
 - Debian 12 and 13. The builder works on Debian's kernel trees as the package unpacks them

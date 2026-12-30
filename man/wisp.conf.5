@@ -129,7 +129,9 @@ removes a subtree again and wins over
 .B +dir
 regardless of line order. Subtrees match whole path components. Cutouts shape
 only the selected set; a dependency that lives in an excluded subtree is still
-pulled in when a selected module needs it. A
+pulled in when a selected module needs it, and then loads only with that
+module: the module table carries no alias patterns for it, so the coldplug does
+not load it for a device of its own. Named, it is selected like any name. A
 .I name
 that is neither a module nor built into the kernel, or that depends on
 something that is neither, fails the build. A module taken in by a directory

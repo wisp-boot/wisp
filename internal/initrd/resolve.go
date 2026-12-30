@@ -20,6 +20,7 @@ type Resolution struct {
 	Builtin  []string        // requested names compiled into the kernel (no file)
 	Missing  []string        // names, and dependencies of names, that are neither a module nor builtin
 	Skipped  []Skipped       // directory-selected modules left out because the tree cannot load them
+	Pulled   []string        // keys of emitted modules that only a dependency brought in from an excluded subtree, sorted (see Resolve)
 	Firmware []string        // firmware file names the emitted modules declare (firmware= in .modinfo), sorted
 	Table    []modtab.Module // the emitted modules' key, path, depends=, softdep= (resolved, see Resolve) and alias=, sorted by key
 	Load     []string        // the boot list (BootList): keys of emitted modules, in load order; set by Build
@@ -62,7 +63,14 @@ type Skipped struct {
 // components (kernel/drivers matches kernel/drivers/net/x.ko but not
 // kernel/drivers-foo). Cutouts shape only the top-level set: a dependency that
 // lives in an excluded subtree is still pulled in when a selected module
-// needs it.
+// needs it. Such a module, unless a name asks for it, is listed in Pulled,
+// and Build writes it into the module table without its alias patterns: it
+// loads with the module that needs it and never for a device of its own.
+// Otherwise a cutout would hold only until some selected module depends on a
+// driver inside it. Ubuntu's 7.0 kernel ships xe-vfio-pci, which depends on
+// the xe GPU driver; with kernel/drivers/gpu cut out, xe came in as its
+// dependency all the same, and the coldplug loaded it for the GPU before the
+// passphrase prompt.
 //
 // A name is a demand: when it, or anything in its dependency closure, is
 // neither a module of the tree nor builtin, that is reported in Missing and
@@ -234,8 +242,15 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 			return nil, err
 		}
 	}
+	named := map[string]bool{}
+	for _, n := range names {
+		named[kmod.Key(n)] = true
+	}
 	firmware := map[string]bool{}
 	for _, k := range emitted {
+		if !named[k] && underAny(tree.Index[k], exc) {
+			res.Pulled = append(res.Pulled, k)
+		}
 		res.Table = append(res.Table, *info[k])
 		for _, f := range fw[k] {
 			firmware[f] = true
@@ -251,6 +266,7 @@ func Resolve(entries []string, tree *kmod.Tree) (*Resolution, error) {
 		res.Firmware = append(res.Firmware, f)
 	}
 	sort.Strings(res.Firmware)
+	sort.Strings(res.Pulled)
 	sort.Slice(res.Table, func(i, j int) bool { return res.Table[i].Key < res.Table[j].Key })
 	return res, nil
 }

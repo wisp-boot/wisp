@@ -31,7 +31,10 @@ and input module. The boot list, the patterns and the dependencies come from
 the module table
 .I modules.wisp
 (format 2) the builder placed next to the modules; the init opens no module file, the
-kernel decompresses it in finit_module.
+kernel decompresses it in finit_module. A module the table lists without alias
+patterns loads only as a dependency, a softdep or from the boot list: so the
+builder lists a module that only a dependency brought in from a subtree the
+selection excludes.
 .IP 3. 4
 Wait for the LUKS2 container with the configured UUID, up to 30 seconds.
 .IP 4. 4

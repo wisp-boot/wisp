@@ -24,6 +24,11 @@
 // the name the module gave (often an alias, such as crypto-crc32c), and the
 // name as given otherwise.
 //
+// A module record without alias patterns is never loaded on a device match,
+// only as a dependency, a softdep or from the boot list: the builder writes
+// the modules that only a dependency brought in from a subtree the selection
+// excludes that way (initrd.Resolve).
+//
 // Keys and paths contain neither tabs nor commas; alias patterns contain no
 // whitespace. A reader refuses any other format number. Format 1 (wisp 0.3.0
 // to 0.5.0) had no load records; the init of those versions loaded dm_mod

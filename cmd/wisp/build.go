@@ -107,7 +107,8 @@ func providerFiles(key, binRoot, confRoot string) ([]initrd.FileSpec, error) {
 // only what matches present hardware, so the breadth costs archive size and
 // early-boot memory, not boot time. Exclusions shape the top-level set only;
 // a dependency inside an excluded subtree is still pulled when a selected
-// module needs it. Nothing is auto-detected from the running machine.
+// module needs it, and then loads only with that module (initrd.Resolve).
+// Nothing is auto-detected from the running machine.
 var defaultModules = []string{
 	"dm_mod",
 	"dm_crypt",
