@@ -1,7 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.6.2 (2026-12-30)
 
+- Go 1.26 instead of 1.22. The package was built with Ubuntu 24.04's `golang-go`, which stays at
+  Go 1.22, which upstream has not maintained since February 2025; the current golang.org/x modules
+  need Go 1.26. The toolchain is now `golang-1.26-go` (1.26.8) from Ubuntu's updates pocket, from
+  the apt snapshot `20261230T000000Z`, on the amd64 image of ubuntu:24.04 of that day
+  (`2cdbdced…`). `debian/control` names the same package; `make` and `make test` need Go 1.26.
+- Every Go module at its newest release:
+
+  | module | was | now | linked into |
+  |---|---|---|---|
+  | golang.org/x/crypto | v0.31.0 | v0.62.0 | wisp-init, wisp |
+  | golang.org/x/sys | v0.28.0 | v0.51.0 | wisp-init, wisp |
+  | golang.org/x/term | v0.27.0 | v0.49.0 | wisp-init, wisp |
+  | github.com/klauspost/compress | v1.17.11 | v1.21.0 | wisp |
+  | github.com/ulikunitz/xz | v0.5.16 | v0.5.18 | wisp |
+
+  Of the advisories against the old versions none applied: those in x/crypto are in `ssh`,
+  `ssh/agent` and `openpgp`, which wisp does not import, the one in x/sys is on Windows;
+  klauspost/compress 1.17.11 could panic on crafted zstd frames (fixed in 1.20.2), which the
+  builder reads only from the distribution's modules and its own images.
+- `tools/bump.sh` moves every pin at once: the base image to the newest amd64 image of
+  ubuntu:24.04, the snapshot to a given day, every Go module to its newest release (vendored, with
+  the toolchain of the new pins), and the govulncheck release of the workflow. The pins had been
+  moved by hand until now, and not since September.
+- CI: govulncheck after go vet checks the modules and the standard library against the Go
+  vulnerability database of the day, along the calls the code makes; a vulnerability in reachable
+  code fails the run, the release of a tag too. On 2026-12-30: none reached, 20 advisories in Go
+  1.26.8's `net/http`, `crypto/tls`, `crypto/x509`, `html/template` and `os` on Windows not
+  reached. The workflow also runs every Monday.
+- Tested: the package builds twice to the same bytes, once without the container cache; `make
+  matrix` passes with Go 1.26 on all 16 trees of Ubuntu 24.04's generic and OEM kernels and
+  Debian 12's and 13's. Debian 12.15 and 13.8, installed fresh in QEMU with the guided encrypted
+  layout, got wisp 0.6.1 from its package and then 0.6.2 as an upgrade: the rebuilt image has the
+  same module table and differs only in `/init`, the coldplug matched offline against the VM's
+  modaliases loads the same modules, and wisp-init 0.6.2 opens the container (argon2id,
+  aes-xts-plain64) and boots the system with swap active, no timeout and no failed unit; `wisp
+  check` finds nothing. On the release laptop (Ubuntu 24.04, 7.0.0-56) the 0.6.2 builder gives
+  the same files as 0.6.1's image apart from `/init`, packed 120 KB smaller by klauspost/compress
+  1.21's zstd encoder; Go 1.26 makes wisp-init 2.56 MB instead of 2.19 MB, so the image stays at
+  76.2 MB. With the package installed the laptop booted: the console stays on simpledrm until the
+  root file system is mounted, swap is active, no unit failed.
 - CI runs on GitHub Actions as well as on Forgejo Actions, from one file: the workflow moved to
   `.github/workflows/build.yml`, which Forgejo reads when a repository has no `.forgejo/workflows`.
   It runs on the label `ubuntu-24.04`, a hosted runner on GitHub; a Forgejo runner needs that

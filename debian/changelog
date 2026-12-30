@@ -1,3 +1,18 @@
+wisp (0.6.2) unstable; urgency=medium
+
+  * Go 1.26 (golang-1.26-go from Ubuntu 24.04's updates pocket) instead of
+    Ubuntu's golang-go, which stays at Go 1.22; the apt snapshot of
+    2026-12-30 and that day's amd64 image of ubuntu:24.04.
+  * Every Go module at its newest release: golang.org/x/crypto v0.62.0,
+    x/sys v0.51.0 and x/term v0.49.0 (linked into wisp-init),
+    klauspost/compress v1.21.0 and ulikunitz/xz v0.5.18 (the builder).
+  * tools/bump.sh moves every pin at once.
+  * CI: one workflow for Forgejo Actions and GitHub Actions
+    (.github/workflows/build.yml, tools/release.sh), govulncheck, and a run
+    every Monday.
+
+ -- Richard Robert Reitz <reitzrobert77@gmail.com>  Wed, 30 Dec 2026 22:57:57 +0100
+
 wisp (0.6.1) unstable; urgency=medium
 
   * A module that only a dependency brings in from a subtree the selection

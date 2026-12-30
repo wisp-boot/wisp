@@ -60,7 +60,7 @@ On any failure the init says why and halts. There is no rescue shell.
 ## Install (Ubuntu 24.04, Debian 12 and 13)
 
 ```
-sudo apt install ./wisp_0.6.1_amd64.deb
+sudo apt install ./wisp_0.6.2_amd64.deb
 sudo reboot
 ```
 
@@ -218,6 +218,8 @@ and has ended before the container is opened. The protocol is in `wisp.conf(5)`.
 
 ## Building and verifying
 
+`make` and `make test` need Go 1.26 or newer (`go.mod`); the package build brings its own.
+
 ```
 make            # build/wisp-init and build/wisp
 make test       # unit tests; the root-only tests are opt-in: WISP_DM_TEST=1, WISP_LVM_TEST=1
@@ -251,10 +253,15 @@ the toolchain from one snapshot of the Ubuntu archive, all pockets (`tools/toolc
 build steps are `tools/deb.sh`, which first sets every file's mtime to the date of the changelog
 entry, so that the package does not depend on when the tree was checked out. The same commit
 gives the same package on any machine and at any later time; the package of v0.5.0, rebuilt from
-its tag this way, has its published SHA-256. The workflow `.github/workflows/build.yml` builds
+its tag this way, has its published SHA-256. `tools/bump.sh` moves every pin at once: the base
+image to the newest amd64 image of ubuntu:24.04, the snapshot to a given day (today by default),
+and every Go module to its newest release, vendored, with the Go toolchain of the new pins. The
+Go toolchain is one of the versioned `golang-1.NN-go` packages of Ubuntu 24.04, since its
+`golang-go` stays at 1.22. The workflow `.github/workflows/build.yml` builds
 with the same pins in Forgejo Actions and GitHub Actions (Forgejo reads `.github/workflows` when a
 repository has no `.forgejo/workflows`): every push to main and every pull request (gofmt, go vet,
-the package with its tests), and for a tag `vX.Y.Z` a draft release with the package,
+govulncheck, the package with its tests), every Monday the same against that day's Go
+vulnerability database, and for a tag `vX.Y.Z` a draft release with the package,
 `SHA256SUMS` and `toolchain.txt` (`tools/release.sh`, for either forge's API), so that the hash
 of an independent build can be compared with the one built locally. The job runs on the label
 `ubuntu-24.04`; a Forgejo runner needs that label, whatever image it maps it to, since the job
