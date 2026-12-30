@@ -13,12 +13,14 @@
 #                                 the package, SHA256SUMS and toolchain.txt
 #                                 (tools/forgejo-release.sh), published by hand
 #
-# The job needs a runner with the label `docker`; the container below replaces
-# the label's own image. That image has no Node.js, which actions such as
-# actions/checkout need, so every step is a `run` step and git fetches the
-# commit. The automatic token reads the repository and, for a push, may create
-# releases; a secret RELEASE_TOKEN (scope write:repository) is used instead
-# when one is set.
+# The job needs a runner with the label `docker-amd64`; the container below
+# replaces the label's own image, and with it the label's architecture. So the
+# digest is that of the amd64 image: from the multi-architecture index a host
+# on arm64 would take the arm64 image. The image has no Node.js, which actions
+# such as actions/checkout need, so every step is a `run` step and git fetches
+# the commit. The automatic token reads the repository and, for a push, may
+# create releases; a secret RELEASE_TOKEN (scope write:repository) is used
+# instead when one is set.
 name: build
 
 on:
@@ -34,11 +36,11 @@ defaults:
 
 jobs:
   deb:
-    runs-on: docker
+    runs-on: docker-amd64
     timeout-minutes: 45
     container:
       # the FROM line of the Dockerfile (the toolchain step checks it)
-      image: docker.io/library/ubuntu@sha256:224a1869083a311ef3f13648a154ba79832fbef6364d31493642ca03082da254
+      image: docker.io/library/ubuntu@sha256:a61567bd31828687156d735ea8eb01ba4e37636e225dd6a48ba94136a70d9d61
     env:
       # ARG APT_SNAPSHOT of the Dockerfile (the toolchain step checks it)
       APT_SNAPSHOT: 20260914T000000Z
