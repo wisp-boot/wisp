@@ -142,14 +142,23 @@ the spirit of initramfs-tools' "most", every module of the kernel except the
 subtrees that cannot matter before the root file system is mounted: network,
 sound, media, staging, InfiniBand, Bluetooth, IIO sensors, hwmon, the
 kheaders module and ZFS, compute accelerators, hardware crypto accelerators,
-USB modems, USB serial adapters and miscellaneous USB drivers, watchdogs and
+USB modems, USB serial adapters and miscellaneous USB drivers, VFIO, which
+hands devices to virtual machines, watchdogs and
 the old frame buffer drivers (video/fbdev), which Ubuntu's kernel package
 and udev blacklist, and GPUs: as in
-Ubuntu's own initramfs the console
-before the passphrase prompt runs on the firmware frame buffer (built-in
-simpledrm), and the real GPU driver comes with the system. About 3100
-modules, 54 MB compressed, plus the firmware the selected modules name
-(about 9 MB) on Ubuntu's 7.0 kernel. Nothing is detected from the running machine.
+Ubuntu's and Debian's own initramfs the console
+before the passphrase prompt runs on the frame buffer the firmware leaves
+behind (built-in simpledrm on Ubuntu, efifb on Debian), and the real GPU
+driver comes with the system. About 3050
+modules, 50 MB compressed, plus the firmware the selected modules name
+(about 4 MB) on Ubuntu's 7.0 kernel. Nothing is detected from the running machine.
+To have a GPU driver before the prompt all the same, write this file: the
+.B [modules]
+section of the manifest that
+.B wisp build \-stage
+.I dir
+keeps is the default selection to start from; add the driver's name, such as
+.BR xe .
 .PP
 Modules are loaded at boot only when their alias matches present hardware, so
 declaring many costs archive size, not boot time. The exception is the boot

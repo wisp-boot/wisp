@@ -18,6 +18,20 @@
   table's format and wisp-init are unchanged. `make matrix` checks now that no module under
   `kernel/drivers/gpu` has alias patterns in the archive's table: so on all 16 trees of Ubuntu
   24.04's generic and OEM kernels and Debian 12's and 13's.
+- Default selection: VFIO left out (`kernel/drivers/vfio`). It hands devices to virtual machines,
+  nothing before the root file system needs it, it has no hardware aliases, and its variant drivers
+  depend on the drivers of the devices they hand over. On Ubuntu's 7.0 kernel the archive loses xe,
+  its DRM helpers and the GPU firmware: 3046 modules instead of 3068 and 54 firmware files instead
+  of 89, an initrd of 76 MB instead of 84 MB.
+- Tested: Debian 12.15 and 13.8, installed fresh in QEMU with the guided encrypted layout, got
+  wisp 0.6.0 from its package and then this builder. On both the archive loses only the VFIO
+  modules (1623 and 1696 modules, 54 and 58 MB), the coldplug matched offline against the VM's
+  modaliases loads the same modules as before, and the system boots from the new image with swap
+  active, no timeout and no failed unit; `wisp check` finds nothing. On the release laptop
+  (Ubuntu 24.04, 7.0.0-44, Lunar Lake) a build into a scratch file: the offline coldplug no longer
+  loads xe, its nine DRM helpers, i2c-algo-bit, cec and rc-core, and nothing else changes. That
+  laptop has not booted such an image yet.
+
 ## 0.6.0 (2026-12-28)
 
 - Debian 12 and 13. The builder works on Debian's kernel trees as the package unpacks them

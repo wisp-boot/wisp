@@ -95,14 +95,17 @@ func providerFiles(key, binRoot, confRoot string) ([]initrd.FileSpec, error) {
 // defaultModules is the selection used when /etc/wisp/modules does not exist,
 // in the spirit of initramfs-tools' "most": every module of the kernel except
 // the subtrees that cannot matter before the root file system is mounted.
-// GPU drivers stay out, as in Ubuntu's own initramfs: before the root file
-// system is mounted the console runs on the firmware frame buffer the EFI
-// GOP leaves behind, driven by the built-in simpledrm, and the real GPU
-// driver comes with the system. Watchdog drivers and the old frame buffer
+// GPU drivers stay out, as in Ubuntu's and Debian's own initramfs: before
+// the root file system is mounted the console runs on the frame buffer the
+// firmware leaves behind, driven by the built-in simpledrm (Ubuntu) or efifb
+// (Debian), and the real GPU driver comes with the system. Watchdog drivers and the old frame buffer
 // drivers (video/fbdev) stay out as well: Ubuntu's kernel package and udev
 // blacklist them, the first because only a watchdog daemon should start a
 // hardware watchdog, the second because such a driver can take the graphics
 // device from the DRM driver; before the root is mounted neither is of use.
+// VFIO stays out too: it hands devices to virtual machines, and its variant
+// drivers depend on the drivers of the devices they hand over (xe-vfio-pci
+// on the xe GPU driver, mlx5-vfio-pci on mlx5_core).
 // Firmware files for the selected modules are still placed (see the firmware key). The coldplug loads
 // only what matches present hardware, so the breadth costs archive size and
 // early-boot memory, not boot time. Exclusions shape the top-level set only;
@@ -119,6 +122,7 @@ var defaultModules = []string{
 	"-dir:kernel/drivers/gpu",
 	"-dir:kernel/drivers/video/fbdev",
 	"-dir:kernel/drivers/watchdog",
+	"-dir:kernel/drivers/vfio",
 	"-dir:kernel/drivers/media",
 	"-dir:kernel/drivers/staging",
 	"-dir:kernel/drivers/infiniband",

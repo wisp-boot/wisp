@@ -152,15 +152,16 @@ root       = /dev/mapper/ubuntu--vg-ubuntu--lv
 the kernel except the subtrees that cannot matter before the root file system is mounted
 (network, sound, media, staging, InfiniBand, Bluetooth, IIO, hwmon, compute accelerators, hardware
 crypto accelerators, USB modems, USB serial adapters and miscellaneous USB drivers, kheaders, ZFS,
-watchdogs and the old frame buffer drivers, which Ubuntu and udev blacklist, and GPUs: as
-in Ubuntu's own initramfs, the console before the passphrase runs on the firmware frame buffer
-the EFI GOP leaves behind, driven by the built-in simpledrm, and the real GPU driver comes with
-the system). The firmware files the selected modules name are placed too (symlinks kept, one
+VFIO, watchdogs and the old frame buffer drivers, which Ubuntu and udev blacklist, and GPUs: as
+in Ubuntu's and Debian's own initramfs, the console before the passphrase runs on the frame buffer
+the firmware leaves behind, driven by the built-in simpledrm or efifb, and the real GPU driver
+comes with the system). A module from an excluded subtree that a selected module depends on is
+placed too, but loads only with that module, never for a device of its own. The firmware files the selected modules name are placed too (symlinks kept, one
 copy per file), and the CPU microcode from the amd64-microcode and intel-microcode packages is
 prepended as the uncompressed early cpio the kernel's loader expects. On Ubuntu 24.04's 7.0
-kernel that is about 3100 modules and an initrd of about 85 MB, 22 MB of which is the microcode;
+kernel that is about 3050 modules and an initrd of about 76 MB, 22 MB of which is the microcode;
 `firmware = none` and `microcode = none` in wisp.conf leave them out. On Debian's kernels it is
-about 1600 to 1700 modules and an initrd of 55 to 60 MB; Debian 12 does not compress its modules,
+about 1600 to 1700 modules and an initrd of 54 to 58 MB; Debian 12 does not compress its modules,
 so its archive unpacks to about 160 MB. The unpacked initramfs stays in memory after the switch to
 the root file system, since wisp-init does not delete it yet (about 90 MB on Ubuntu, 180 MB on
 Debian 12). The coldplug honours the `blacklist` lines of modprobe's configuration in `/etc`,
