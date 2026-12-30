@@ -251,11 +251,14 @@ the toolchain from one snapshot of the Ubuntu archive, all pockets (`tools/toolc
 build steps are `tools/deb.sh`, which first sets every file's mtime to the date of the changelog
 entry, so that the package does not depend on when the tree was checked out. The same commit
 gives the same package on any machine and at any later time; the package of v0.5.0, rebuilt from
-its tag this way, has its published SHA-256. The workflow `.forgejo/workflows/build.yml` builds
-with the same pins in Forgejo Actions: every push to main and every pull request (gofmt, go vet,
+its tag this way, has its published SHA-256. The workflow `.github/workflows/build.yml` builds
+with the same pins in Forgejo Actions and GitHub Actions (Forgejo reads `.github/workflows` when a
+repository has no `.forgejo/workflows`): every push to main and every pull request (gofmt, go vet,
 the package with its tests), and for a tag `vX.Y.Z` a draft release with the package,
-`SHA256SUMS` and `toolchain.txt` (`tools/forgejo-release.sh`), so that the hash of an
-independent build can be compared with the one built locally.
+`SHA256SUMS` and `toolchain.txt` (`tools/release.sh`, for either forge's API), so that the hash
+of an independent build can be compared with the one built locally. The job runs on the label
+`ubuntu-24.04`; a Forgejo runner needs that label, whatever image it maps it to, since the job
+brings its own container.
 
 `make matrix` is the part of that guard that needs no machine to boot. For every kernel series
 and flavour (generic, oem) that Ubuntu 22.04 and 24.04 publish, and for every series of Debian 12

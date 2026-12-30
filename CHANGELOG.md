@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- CI runs on GitHub Actions as well as on Forgejo Actions, from one file: the workflow moved to
+  `.github/workflows/build.yml`, which Forgejo reads when a repository has no `.forgejo/workflows`.
+  It runs on the label `ubuntu-24.04`, a hosted runner on GitHub; a Forgejo runner needs that
+  label, whatever image it maps it to, since the job brings its own container. The job asks for
+  `contents: write`, without which GitHub's automatic token may not draft the release.
+  `tools/forgejo-release.sh` is `tools/release.sh` and speaks GitHub's release API too
+  (attachments as raw bodies to the release's `upload_url`); `RELEASE_API` names another API base,
+  such as a GitHub Enterprise server's. Tested against a stand-in of both APIs (a new draft, a
+  re-run that replaces the attachments, a published release left alone) and on Forgejo by
+  re-running the script on the v0.6.1 draft with the CI's own files, which left the draft as it
+  was. Not run on GitHub itself yet.
+
 ## 0.6.1 (2026-12-30)
 
 - The GPU driver no longer loads before the passphrase prompt on Ubuntu's 7.0 kernel. GPU drivers

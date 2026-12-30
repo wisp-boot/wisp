@@ -2,7 +2,7 @@
 # The toolchain of the Debian package build, pinned: every package from the
 # Ubuntu archive as it was at one moment (snapshot.ubuntu.com), installed on
 # the base image whose digest the Dockerfile names. The Dockerfile (make deb)
-# and the CI workflow (.forgejo/workflows/build.yml) both run this, so that a
+# and the CI workflow (.github/workflows/build.yml) both run this, so that a
 # commit's package has the same bytes wherever and whenever it is built.
 #
 #   APT_SNAPSHOT=<YYYYMMDDTHHMMSSZ> sh tools/toolchain.sh

@@ -9,7 +9,7 @@
 #   podman run --rm -v "$PWD/out:/out" wisp-build
 # Result: out/wisp_<version>_amd64.deb, out/SHA256SUMS, out/toolchain.txt (tools/deb.sh)
 #
-# The CI workflow (.forgejo/workflows/build.yml) builds with the same pins and scripts; it
+# The CI workflow (.github/workflows/build.yml) builds with the same pins and scripts; it
 # repeats the digest and the snapshot and fails when they differ from these.
 # To move the pins: take the digest of the amd64 entry in
 # `podman manifest inspect docker.io/library/ubuntu:24.04`; choose a snapshot timestamp
