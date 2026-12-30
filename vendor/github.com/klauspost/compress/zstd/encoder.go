@@ -13,6 +13,7 @@ import (
 	rdebug "runtime/debug"
 	"sync"
 
+	"github.com/klauspost/compress/internal/pool"
 	"github.com/klauspost/compress/zstd/internal/xxhash"
 )
 
@@ -24,7 +25,7 @@ import (
 // Use NewWriter to create a new instance.
 type Encoder struct {
 	o        encoderOptions
-	encoders chan encoder
+	encoders *pool.Bounded[encoder]
 	state    encoderState
 	init     sync.Once
 }
@@ -38,6 +39,8 @@ type encoder interface {
 	WindowSize(size int64) int32
 	UseBlock(*blockEnc)
 	Reset(d *dict, singleBlock bool)
+	ResetPrefix(prefix []byte)
+	inPlace(b []byte)
 }
 
 type encoderState struct {
@@ -60,6 +63,9 @@ type encoderState struct {
 	wg sync.WaitGroup
 	// This waitgroup indicates we have a block encoding/writing.
 	wWg sync.WaitGroup
+
+	// Parallel job state (used when concurrentBlocks is enabled).
+	jobs jobState
 }
 
 // NewWriter will create a new Zstandard encoder.
@@ -74,6 +80,9 @@ func NewWriter(w io.Writer, opts ...EOption) (*Encoder, error) {
 			return nil, err
 		}
 	}
+	if e.o.concurrentBlocks && (e.o.dict != nil || e.o.concurrent <= 1) {
+		e.o.concurrentBlocks = false
+	}
 	if w != nil {
 		e.Reset(w)
 	}
@@ -84,10 +93,10 @@ func (e *Encoder) initialize() {
 	if e.o.concurrent == 0 {
 		e.o.setDefault()
 	}
-	e.encoders = make(chan encoder, e.o.concurrent)
+	e.encoders = pool.NewBounded[encoder](e.o.concurrent)
 	for i := 0; i < e.o.concurrent; i++ {
 		enc := e.o.encoder()
-		e.encoders <- enc
+		e.encoders.Put(enc)
 	}
 }
 
@@ -95,12 +104,26 @@ func (e *Encoder) initialize() {
 // as a new, independent stream.
 func (e *Encoder) Reset(w io.Writer) {
 	s := &e.state
+
+	if e.o.concurrentBlocks {
+		e.shutdownJobWorkers()
+		js := &s.jobs
+		// The ring is allocated on the first Write/ReadFrom, so callers
+		// that only use EncodeAll don't pay for it.
+		js.resetRing(&e.o)
+		js.jobSeq = 0
+		js.flushedSeq = 0
+		js.flusherErr = nil
+		js.started = false
+		js.closed = false
+	}
+
 	s.wg.Wait()
 	s.wWg.Wait()
 	if cap(s.filling) == 0 {
 		s.filling = make([]byte, 0, e.o.blockSize)
 	}
-	if e.o.concurrent > 1 {
+	if e.o.concurrent > 1 && !e.o.concurrentBlocks {
 		if cap(s.current) == 0 {
 			s.current = make([]byte, 0, e.o.blockSize)
 		}
@@ -131,6 +154,40 @@ func (e *Encoder) Reset(w io.Writer) {
 	s.frameContentSize = 0
 }
 
+// ResetWithOptions will re-initialize the writer and apply the given options
+// as a new, independent stream.
+// Options are applied on top of the existing options.
+// Some options cannot be changed on reset and will return an error.
+// If an option fails, the encoder is left unchanged.
+func (e *Encoder) ResetWithOptions(w io.Writer, opts ...EOption) error {
+	next := e.o
+	next.resetOpt = true
+	for _, o := range opts {
+		if err := o(&next); err != nil {
+			return err
+		}
+	}
+	next.resetOpt = false
+
+	e.shutdownJobWorkers()
+	e.state.wg.Wait()
+	e.state.wWg.Wait()
+
+	hadDict := e.o.dict != nil
+	e.o = next
+	hasDict := e.o.dict != nil
+	if e.o.concurrentBlocks && hasDict {
+		e.o.concurrentBlocks = false
+	}
+	if hadDict != hasDict {
+		// Dict presence changed — encoder type must be recreated.
+		e.state.encoder = nil
+		e.init = sync.Once{}
+	}
+	e.Reset(w)
+	return nil
+}
+
 // ResetContentSize will reset and set a content size for the next stream.
 // If the bytes written does not match the size given an error will be returned
 // when calling Close().
@@ -153,6 +210,39 @@ func (e *Encoder) Write(p []byte) (n int, err error) {
 	if s.eofWritten {
 		return 0, ErrEncoderClosed
 	}
+	if e.o.concurrentBlocks {
+		return e.writeJobs(p)
+	}
+	return e.writeBlocks(p)
+}
+
+func (e *Encoder) writeJobs(p []byte) (n int, err error) {
+	if err := e.state.err; err != nil {
+		return 0, err
+	}
+	js := &e.state.jobs
+	for len(p) > 0 {
+		if js.end == js.limit {
+			if err := e.nextSlot(); err != nil {
+				return n, err
+			}
+		}
+		c := copy(js.ring[js.end:js.limit], p)
+		js.end += c
+		n += c
+		p = p[c:]
+		// A full first buffer moves to the ring instead (see nextSlot).
+		if js.end == js.limit && !js.first {
+			if err := e.dispatchJob(false); err != nil {
+				return n, err
+			}
+		}
+	}
+	return n, nil
+}
+
+func (e *Encoder) writeBlocks(p []byte) (n int, err error) {
+	s := &e.state
 	for len(p) > 0 {
 		if len(p)+len(s.filling) < e.o.blockSize {
 			if e.o.crc {
@@ -350,6 +440,13 @@ func (e *Encoder) ReadFrom(r io.Reader) (n int64, err error) {
 	if debugEncoder {
 		println("Using ReadFrom")
 	}
+	if e.state.eofWritten {
+		return 0, ErrEncoderClosed
+	}
+
+	if e.o.concurrentBlocks {
+		return e.readFromJobs(r)
+	}
 
 	// Flush any current writes.
 	if len(e.state.filling) > 0 {
@@ -364,7 +461,6 @@ func (e *Encoder) ReadFrom(r io.Reader) (n int64, err error) {
 		if e.o.crc {
 			_, _ = e.state.encoder.CRC().Write(src[:n2])
 		}
-		// src is now the unfilled part...
 		src = src[n2:]
 		n += int64(n2)
 		switch err {
@@ -379,6 +475,8 @@ func (e *Encoder) ReadFrom(r io.Reader) (n int64, err error) {
 			if debugEncoder {
 				println("ReadFrom: got error:", err)
 			}
+			// The goroutine encoding the previous block may set err too.
+			e.state.wg.Wait()
 			e.state.err = err
 			return n, err
 		}
@@ -397,31 +495,88 @@ func (e *Encoder) ReadFrom(r io.Reader) (n int64, err error) {
 	}
 }
 
+func (e *Encoder) readFromJobs(r io.Reader) (n int64, err error) {
+	if err := e.state.err; err != nil {
+		return 0, err
+	}
+	js := &e.state.jobs
+	for {
+		if js.end == js.limit {
+			if err := e.nextSlot(); err != nil {
+				return n, err
+			}
+		}
+		n2, err := r.Read(js.ring[js.end:js.limit])
+		js.end += n2
+		n += int64(n2)
+		// Before err: a Reader may return its last bytes with io.EOF.
+		// A full first buffer moves to the ring instead (see nextSlot).
+		if js.end == js.limit && !js.first {
+			if err := e.dispatchJob(false); err != nil {
+				return n, err
+			}
+		}
+		switch err {
+		case io.EOF:
+			return n, nil
+		case nil:
+		default:
+			e.state.err = err
+			return n, err
+		}
+	}
+}
+
 // Flush will send the currently written data to output
 // and block until everything has been written.
 // This should only be used on rare occasions where pushing the currently queued data is critical.
 func (e *Encoder) Flush() error {
 	s := &e.state
+	if e.o.concurrentBlocks {
+		return e.flushJobs()
+	}
+	var err error
 	if len(s.filling) > 0 {
-		err := e.nextBlock(false)
-		if err != nil {
-			// Ignore Flush after Close.
-			if errors.Is(s.err, ErrEncoderClosed) {
-				return nil
-			}
-			return err
-		}
+		err = e.nextBlock(false)
 	}
 	s.wg.Wait()
 	s.wWg.Wait()
-	if s.err != nil {
-		// Ignore Flush after Close.
+	if err == nil {
+		err = s.err
+	}
+	if err != nil {
 		if errors.Is(s.err, ErrEncoderClosed) {
 			return nil
 		}
-		return s.err
+		return err
 	}
 	return s.writeErr
+}
+
+func (e *Encoder) flushJobs() error {
+	js := &e.state.jobs
+	if js.closed {
+		return nil
+	}
+	// An earlier error, such as a failed read in ReadFrom, ends the stream,
+	// as without concurrent blocks.
+	if err := e.state.err; err != nil {
+		e.waitAllJobs()
+		return err
+	}
+	if js.end > js.start {
+		if err := e.dispatchJob(false); err != nil {
+			return err
+		}
+	}
+	e.waitAllJobs()
+	js.mu.Lock()
+	fErr := js.flusherErr
+	js.mu.Unlock()
+	if fErr != nil {
+		e.state.err = fErr
+	}
+	return fErr
 }
 
 // Close will flush the final output and close the stream.
@@ -432,7 +587,19 @@ func (e *Encoder) Close() error {
 	if s.encoder == nil {
 		return nil
 	}
+	if e.o.concurrentBlocks {
+		return e.closeJobs()
+	}
+	if s.w == nil {
+		if len(s.filling) == 0 && !s.headerWritten && !s.eofWritten && s.nInput == 0 {
+			return nil
+		}
+		return errors.New("zstd: encoder has no writer")
+	}
+
 	err := e.nextBlock(true)
+	s.wg.Wait()
+	s.wWg.Wait()
 	if err != nil {
 		if errors.Is(s.err, ErrEncoderClosed) {
 			return nil
@@ -445,10 +612,12 @@ func (e *Encoder) Close() error {
 		}
 	}
 	if e.state.fullFrameWritten {
+		if s.err == nil {
+			s.err = ErrEncoderClosed
+			return nil
+		}
 		return s.err
 	}
-	s.wg.Wait()
-	s.wWg.Wait()
 
 	if s.err != nil {
 		return s.err
@@ -482,6 +651,77 @@ func (e *Encoder) Close() error {
 	return s.err
 }
 
+func (e *Encoder) closeJobs() error {
+	s := &e.state
+	js := &s.jobs
+
+	if js.closed {
+		return nil
+	}
+
+	if s.w == nil {
+		if js.end == js.start && !s.headerWritten && !s.eofWritten && s.nInput == 0 {
+			return nil
+		}
+		return errors.New("zstd: encoder has no writer")
+	}
+
+	// An earlier error, such as a failed read in ReadFrom, leaves the frame
+	// unfinished, as without concurrent blocks.
+	if s.err != nil {
+		e.shutdownJobWorkers()
+		return s.err
+	}
+
+	// The errors below are kept, as the input ring is released.
+	if err := e.dispatchJob(true); err != nil {
+		e.shutdownJobWorkers()
+		s.err = err
+		return err
+	}
+
+	if s.frameContentSize > 0 && s.nInput != s.frameContentSize {
+		e.shutdownJobWorkers()
+		s.err = fmt.Errorf("frame content size %d given, but %d bytes was written", s.frameContentSize, s.nInput)
+		return s.err
+	}
+
+	if s.fullFrameWritten {
+		e.shutdownJobWorkers()
+		s.err = ErrEncoderClosed
+		js.closed = true
+		return nil
+	}
+
+	e.shutdownJobWorkers()
+	if js.flusherErr != nil {
+		return js.flusherErr
+	}
+
+	// Write CRC
+	if e.o.crc {
+		var tmp [4]byte
+		_, s.err = s.w.Write(s.encoder.AppendCRC(tmp[:0]))
+		s.nWritten += 4
+	}
+
+	// Add padding
+	if s.err == nil && e.o.pad > 0 {
+		add := calcSkippableFrame(s.nWritten, int64(e.o.pad))
+		frame, err := skippableFrame(s.filling[:0], add, rand.Reader)
+		if err != nil {
+			return err
+		}
+		_, s.err = s.w.Write(frame)
+	}
+	if s.err == nil {
+		s.err = ErrEncoderClosed
+		js.closed = true
+		return nil
+	}
+	return s.err
+}
+
 // EncodeAll will encode all input in src and append it to dst.
 // This function can be called concurrently, but each call will only run on a single goroutine.
 // If empty input is given, nothing is returned, unless WithZeroFrames is specified.
@@ -490,9 +730,9 @@ func (e *Encoder) Close() error {
 // using either a stream or DecodeAll.
 func (e *Encoder) EncodeAll(src, dst []byte) []byte {
 	e.init.Do(e.initialize)
-	enc := <-e.encoders
+	enc, _ := e.encoders.Get()
 	defer func() {
-		e.encoders <- enc
+		e.encoders.Put(enc)
 	}()
 	return e.encodeAll(enc, src, dst)
 }

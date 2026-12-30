@@ -18,5 +18,5 @@ find . -name .git -prune -o -exec touch -h -d "@$sde" {} +
 dpkg-buildpackage -us -uc -b
 mkdir -p "$out"
 cp ../wisp_*.deb "$out/"
-dpkg-query -W golang-go 'golang-*-go' debhelper dpkg-dev console-setup kbd xkb-data > "$out/toolchain.txt"
+dpkg-query -W 'golang-*-go' debhelper dpkg-dev console-setup kbd xkb-data > "$out/toolchain.txt"
 cd "$out" && sha256sum wisp_*.deb > SHA256SUMS && cat SHA256SUMS toolchain.txt

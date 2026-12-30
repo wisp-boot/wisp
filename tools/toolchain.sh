@@ -15,6 +15,11 @@
 # TLS adds nothing to those checks, so the peer is not verified.
 set -eu
 : "${APT_SNAPSHOT:?the snapshot timestamp, ARG APT_SNAPSHOT in the Dockerfile}"
+# The Go toolchain: one of the versioned golang-1.NN-go packages that Ubuntu
+# 24.04 carries in its updates and security pockets, since its golang-go stays
+# at 1.22, which upstream no longer maintains. debian/control names the same
+# package; go and gofmt of that version are linked into /usr/local/bin.
+go=1.26
 export DEBIAN_FRONTEND=noninteractive
 rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
 cat > /etc/apt/sources.list.d/snapshot.sources <<EOF
@@ -38,5 +43,6 @@ printf '%s\n' \
 	'keyboard-configuration keyboard-configuration/xkb-keymap select us' \
 	| debconf-set-selections
 apt-get install -y --no-install-recommends \
-	build-essential debhelper dpkg-dev fakeroot golang-go console-setup kbd xkb-data
+	build-essential debhelper dpkg-dev fakeroot "golang-$go-go" console-setup kbd xkb-data
+ln -sf "/usr/lib/go-$go/bin/go" "/usr/lib/go-$go/bin/gofmt" /usr/local/bin/
 rm -rf /var/lib/apt/lists/*

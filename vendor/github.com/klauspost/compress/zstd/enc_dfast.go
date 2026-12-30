@@ -12,9 +12,6 @@ const (
 	dFastLongTableMask = dFastLongTableSize - 1  // Mask for table indices. Redundant, but can eliminate bounds checks.
 	dFastLongLen       = 8                       // Bytes used for table hash
 
-	dLongTableShardCnt  = 1 << (dFastLongTableBits - dictShardBits) // Number of shards in the table
-	dLongTableShardSize = dFastLongTableSize / tableShardCnt        // Size of an individual shard
-
 	dFastShortTableBits = tableBits                // Bits used in the short match table
 	dFastShortTableSize = 1 << dFastShortTableBits // Size of the table
 	dFastShortTableMask = dFastShortTableSize - 1  // Mask for table indices. Redundant, but can eliminate bounds checks.
@@ -22,16 +19,30 @@ const (
 
 )
 
+// dFastHashL is hashLen(u, dFastLongTableBits, dFastLongLen) with prime = prime8bytes.
+func dFastHashL(u, prime uint64) uint32 {
+	return uint32((u * prime) >> (64 - dFastLongTableBits))
+}
+
+// dFastHashS is hashLen(u, dFastShortTableBits, dFastShortLen) with prime = prime5bytes.
+func dFastHashS(u, prime uint64) uint32 {
+	return uint32(((u << (64 - 40)) * prime) >> (64 - dFastShortTableBits))
+}
+
 type doubleFastEncoder struct {
 	fastEncoder
 	longTable [dFastLongTableSize]tableEntry
 }
 
 type doubleFastEncoderDict struct {
-	fastEncoderDict
-	longTable           [dFastLongTableSize]tableEntry
+	doubleFastEncoder
+	dictTable           []tableEntry
 	dictLongTable       []tableEntry
-	longTableShardDirty [dLongTableShardCnt]bool
+	allDirty            bool
+	dirtyEntries        [2048]uint16
+	dirtyEntryCount     int
+	dirtyLongEntries    [8192]uint32
+	dirtyLongEntryCount int
 }
 
 // Encode mimmics functionality in zstd_dfast.c
@@ -87,6 +98,7 @@ func (e *doubleFastEncoder) Encode(blk *blockEnc, src []byte) {
 	// Override src
 	src = e.hist
 	sLimit := int32(len(src)) - inputMargin
+	primeL, primeS := hashPrimes8and5()
 	// stepSize is the number of bytes to skip on every main loop iteration.
 	// It should be >= 1.
 	const stepSize = 1
@@ -123,8 +135,8 @@ encodeLoop:
 				panic("offset0 was 0")
 			}
 
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
-			nextHashS := hashLen(cv, dFastShortTableBits, dFastShortLen)
+			nextHashL := dFastHashL(cv, primeL)
+			nextHashS := dFastHashS(cv, primeS)
 			candidateL := e.longTable[nextHashL]
 			candidateS := e.table[nextHashS]
 
@@ -149,10 +161,7 @@ encodeLoop:
 					// and have to do special offset treatment.
 					startLimit := nextEmit + 1
 
-					tMin := s - e.maxMatchOff
-					if tMin < 0 {
-						tMin = 0
-					}
+					tMin := max(s-e.maxMatchOff, 0)
 					for repIndex > tMin && start > startLimit && src[repIndex-1] == src[start-1] && seq.matchLen < maxMatchLength-zstdMinMatch-1 {
 						repIndex--
 						start--
@@ -207,7 +216,7 @@ encodeLoop:
 				// See if we can find a long match at s+1
 				const checkAt = 1
 				cv := load6432(src, s+checkAt)
-				nextHashL = hashLen(cv, dFastLongTableBits, dFastLongLen)
+				nextHashL = dFastHashL(cv, primeL)
 				candidateL = e.longTable[nextHashL]
 				coffsetL = s - (candidateL.offset - e.cur) + checkAt
 
@@ -266,10 +275,7 @@ encodeLoop:
 		l := e.matchlen(s+4, t+4, src) + 4
 
 		// Extend backwards
-		tMin := s - e.maxMatchOff
-		if tMin < 0 {
-			tMin = 0
-		}
+		tMin := max(s-e.maxMatchOff, 0)
 		for t > tMin && s > nextEmit && src[t-1] == src[s-1] && l < maxMatchLength {
 			s--
 			t--
@@ -303,16 +309,16 @@ encodeLoop:
 		cv1 := load6432(src, index1)
 		te0 := tableEntry{offset: index0 + e.cur, val: uint32(cv0)}
 		te1 := tableEntry{offset: index1 + e.cur, val: uint32(cv1)}
-		e.longTable[hashLen(cv0, dFastLongTableBits, dFastLongLen)] = te0
-		e.longTable[hashLen(cv1, dFastLongTableBits, dFastLongLen)] = te1
+		e.longTable[dFastHashL(cv0, primeL)] = te0
+		e.longTable[dFastHashL(cv1, primeL)] = te1
 		cv0 >>= 8
 		cv1 >>= 8
 		te0.offset++
 		te1.offset++
 		te0.val = uint32(cv0)
 		te1.val = uint32(cv1)
-		e.table[hashLen(cv0, dFastShortTableBits, dFastShortLen)] = te0
-		e.table[hashLen(cv1, dFastShortTableBits, dFastShortLen)] = te1
+		e.table[dFastHashS(cv0, primeS)] = te0
+		e.table[dFastHashS(cv1, primeS)] = te1
 
 		cv = load6432(src, s)
 
@@ -329,8 +335,8 @@ encodeLoop:
 			}
 
 			// Store this, since we have it.
-			nextHashS := hashLen(cv, dFastShortTableBits, dFastShortLen)
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
+			nextHashS := dFastHashS(cv, primeS)
+			nextHashL := dFastHashL(cv, primeL)
 
 			// We have at least 4 byte match.
 			// No need to check backwards. We come straight from a match
@@ -405,6 +411,7 @@ func (e *doubleFastEncoder) EncodeNoHist(blk *blockEnc, src []byte) {
 
 	// Override src
 	sLimit := int32(len(src)) - inputMargin
+	primeL, primeS := hashPrimes8and5()
 	// stepSize is the number of bytes to skip on every main loop iteration.
 	// It should be >= 1.
 	const stepSize = 1
@@ -435,8 +442,8 @@ encodeLoop:
 		var t int32
 		for {
 
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
-			nextHashS := hashLen(cv, dFastShortTableBits, dFastShortLen)
+			nextHashL := dFastHashL(cv, primeL)
+			nextHashS := dFastHashS(cv, primeS)
 			candidateL := e.longTable[nextHashL]
 			candidateS := e.table[nextHashS]
 
@@ -462,10 +469,7 @@ encodeLoop:
 					// and have to do special offset treatment.
 					startLimit := nextEmit + 1
 
-					tMin := s - e.maxMatchOff
-					if tMin < 0 {
-						tMin = 0
-					}
+					tMin := max(s-e.maxMatchOff, 0)
 					for repIndex > tMin && start > startLimit && src[repIndex-1] == src[start-1] {
 						repIndex--
 						start--
@@ -520,7 +524,7 @@ encodeLoop:
 				// See if we can find a long match at s+1
 				const checkAt = 1
 				cv := load6432(src, s+checkAt)
-				nextHashL = hashLen(cv, dFastLongTableBits, dFastLongLen)
+				nextHashL = dFastHashL(cv, primeL)
 				candidateL = e.longTable[nextHashL]
 				coffsetL = s - (candidateL.offset - e.cur) + checkAt
 
@@ -576,10 +580,7 @@ encodeLoop:
 		l := int32(matchLen(src[s+4:], src[t+4:])) + 4
 
 		// Extend backwards
-		tMin := s - e.maxMatchOff
-		if tMin < 0 {
-			tMin = 0
-		}
+		tMin := max(s-e.maxMatchOff, 0)
 		for t > tMin && s > nextEmit && src[t-1] == src[s-1] {
 			s--
 			t--
@@ -613,16 +614,16 @@ encodeLoop:
 		cv1 := load6432(src, index1)
 		te0 := tableEntry{offset: index0 + e.cur, val: uint32(cv0)}
 		te1 := tableEntry{offset: index1 + e.cur, val: uint32(cv1)}
-		e.longTable[hashLen(cv0, dFastLongTableBits, dFastLongLen)] = te0
-		e.longTable[hashLen(cv1, dFastLongTableBits, dFastLongLen)] = te1
+		e.longTable[dFastHashL(cv0, primeL)] = te0
+		e.longTable[dFastHashL(cv1, primeL)] = te1
 		cv0 >>= 8
 		cv1 >>= 8
 		te0.offset++
 		te1.offset++
 		te0.val = uint32(cv0)
 		te1.val = uint32(cv1)
-		e.table[hashLen(cv0, dFastShortTableBits, dFastShortLen)] = te0
-		e.table[hashLen(cv1, dFastShortTableBits, dFastShortLen)] = te1
+		e.table[dFastHashS(cv0, primeS)] = te0
+		e.table[dFastHashS(cv1, primeS)] = te1
 
 		cv = load6432(src, s)
 
@@ -639,8 +640,8 @@ encodeLoop:
 			}
 
 			// Store this, since we have it.
-			nextHashS := hashLen(cv1>>8, dFastShortTableBits, dFastShortLen)
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
+			nextHashS := dFastHashS(cv1>>8, primeS)
+			nextHashL := dFastHashL(cv, primeL)
 
 			// We have at least 4 byte match.
 			// No need to check backwards. We come straight from a match
@@ -695,42 +696,10 @@ func (e *doubleFastEncoderDict) Encode(blk *blockEnc, src []byte) {
 		minNonLiteralBlockSize = 16
 	)
 
-	// Protect against e.cur wraparound.
-	for e.cur >= e.bufferReset-int32(len(e.hist)) {
-		if len(e.hist) == 0 {
-			for i := range e.table[:] {
-				e.table[i] = tableEntry{}
-			}
-			for i := range e.longTable[:] {
-				e.longTable[i] = tableEntry{}
-			}
-			e.markAllShardsDirty()
-			e.cur = e.maxMatchOff
-			break
-		}
-		// Shift down everything in the table that isn't already too far away.
-		minOff := e.cur + int32(len(e.hist)) - e.maxMatchOff
-		for i := range e.table[:] {
-			v := e.table[i].offset
-			if v < minOff {
-				v = 0
-			} else {
-				v = v - e.cur + e.maxMatchOff
-			}
-			e.table[i].offset = v
-		}
-		for i := range e.longTable[:] {
-			v := e.longTable[i].offset
-			if v < minOff {
-				v = 0
-			} else {
-				v = v - e.cur + e.maxMatchOff
-			}
-			e.longTable[i].offset = v
-		}
-		e.markAllShardsDirty()
-		e.cur = e.maxMatchOff
-		break
+	if e.allDirty || len(src) > 64<<10 || e.dirtyEntryCount == len(e.dirtyEntries) || e.dirtyLongEntryCount == len(e.dirtyLongEntries) || e.cur >= e.bufferReset-int32(len(e.hist)) {
+		e.doubleFastEncoder.Encode(blk, src)
+		e.allDirty = true
+		return
 	}
 
 	s := e.addBlock(src)
@@ -745,6 +714,7 @@ func (e *doubleFastEncoderDict) Encode(blk *blockEnc, src []byte) {
 	// Override src
 	src = e.hist
 	sLimit := int32(len(src)) - inputMargin
+	primeL, primeS := hashPrimes8and5()
 	// stepSize is the number of bytes to skip on every main loop iteration.
 	// It should be >= 1.
 	const stepSize = 1
@@ -781,8 +751,8 @@ encodeLoop:
 				panic("offset0 was 0")
 			}
 
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
-			nextHashS := hashLen(cv, dFastShortTableBits, dFastShortLen)
+			nextHashL := dFastHashL(cv, primeL)
+			nextHashS := dFastHashS(cv, primeS)
 			candidateL := e.longTable[nextHashL]
 			candidateS := e.table[nextHashS]
 
@@ -790,9 +760,9 @@ encodeLoop:
 			repIndex := s - offset1 + repOff
 			entry := tableEntry{offset: s + e.cur, val: uint32(cv)}
 			e.longTable[nextHashL] = entry
-			e.markLongShardDirty(nextHashL)
+			e.markLongEntryDirty(nextHashL)
 			e.table[nextHashS] = entry
-			e.markShardDirty(nextHashS)
+			e.markEntryDirty(nextHashS)
 
 			if canRepeat {
 				if repIndex >= 0 && load3232(src, repIndex) == uint32(cv>>(repOff*8)) {
@@ -809,10 +779,7 @@ encodeLoop:
 					// and have to do special offset treatment.
 					startLimit := nextEmit + 1
 
-					tMin := s - e.maxMatchOff
-					if tMin < 0 {
-						tMin = 0
-					}
+					tMin := max(s-e.maxMatchOff, 0)
 					for repIndex > tMin && start > startLimit && src[repIndex-1] == src[start-1] && seq.matchLen < maxMatchLength-zstdMinMatch-1 {
 						repIndex--
 						start--
@@ -867,13 +834,13 @@ encodeLoop:
 				// See if we can find a long match at s+1
 				const checkAt = 1
 				cv := load6432(src, s+checkAt)
-				nextHashL = hashLen(cv, dFastLongTableBits, dFastLongLen)
+				nextHashL = dFastHashL(cv, primeL)
 				candidateL = e.longTable[nextHashL]
 				coffsetL = s - (candidateL.offset - e.cur) + checkAt
 
 				// We can store it, since we have at least a 4 byte match.
 				e.longTable[nextHashL] = tableEntry{offset: s + checkAt + e.cur, val: uint32(cv)}
-				e.markLongShardDirty(nextHashL)
+				e.markLongEntryDirty(nextHashL)
 				if coffsetL < e.maxMatchOff && uint32(cv) == candidateL.val {
 					// Found a long match, likely at least 8 bytes.
 					// Reference encoder checks all 8 bytes, we only check 4,
@@ -927,10 +894,7 @@ encodeLoop:
 		l := e.matchlen(s+4, t+4, src) + 4
 
 		// Extend backwards
-		tMin := s - e.maxMatchOff
-		if tMin < 0 {
-			tMin = 0
-		}
+		tMin := max(s-e.maxMatchOff, 0)
 		for t > tMin && s > nextEmit && src[t-1] == src[s-1] && l < maxMatchLength {
 			s--
 			t--
@@ -964,24 +928,24 @@ encodeLoop:
 		cv1 := load6432(src, index1)
 		te0 := tableEntry{offset: index0 + e.cur, val: uint32(cv0)}
 		te1 := tableEntry{offset: index1 + e.cur, val: uint32(cv1)}
-		longHash1 := hashLen(cv0, dFastLongTableBits, dFastLongLen)
-		longHash2 := hashLen(cv1, dFastLongTableBits, dFastLongLen)
+		longHash1 := dFastHashL(cv0, primeL)
+		longHash2 := dFastHashL(cv1, primeL)
 		e.longTable[longHash1] = te0
 		e.longTable[longHash2] = te1
-		e.markLongShardDirty(longHash1)
-		e.markLongShardDirty(longHash2)
+		e.markLongEntryDirty(longHash1)
+		e.markLongEntryDirty(longHash2)
 		cv0 >>= 8
 		cv1 >>= 8
 		te0.offset++
 		te1.offset++
 		te0.val = uint32(cv0)
 		te1.val = uint32(cv1)
-		hashVal1 := hashLen(cv0, dFastShortTableBits, dFastShortLen)
-		hashVal2 := hashLen(cv1, dFastShortTableBits, dFastShortLen)
+		hashVal1 := dFastHashS(cv0, primeS)
+		hashVal2 := dFastHashS(cv1, primeS)
 		e.table[hashVal1] = te0
-		e.markShardDirty(hashVal1)
+		e.markEntryDirty(hashVal1)
 		e.table[hashVal2] = te1
-		e.markShardDirty(hashVal2)
+		e.markEntryDirty(hashVal2)
 
 		cv = load6432(src, s)
 
@@ -998,8 +962,8 @@ encodeLoop:
 			}
 
 			// Store this, since we have it.
-			nextHashL := hashLen(cv, dFastLongTableBits, dFastLongLen)
-			nextHashS := hashLen(cv, dFastShortTableBits, dFastShortLen)
+			nextHashL := dFastHashL(cv, primeL)
+			nextHashS := dFastHashS(cv, primeS)
 
 			// We have at least 4 byte match.
 			// No need to check backwards. We come straight from a match
@@ -1007,9 +971,9 @@ encodeLoop:
 
 			entry := tableEntry{offset: s + e.cur, val: uint32(cv)}
 			e.longTable[nextHashL] = entry
-			e.markLongShardDirty(nextHashL)
+			e.markLongEntryDirty(nextHashL)
 			e.table[nextHashS] = entry
-			e.markShardDirty(nextHashS)
+			e.markEntryDirty(nextHashS)
 			seq.matchLen = uint32(l) - zstdMinMatch
 			seq.litLen = 0
 
@@ -1041,10 +1005,6 @@ encodeLoop:
 	if debugEncoder {
 		println("returning, recent offsets:", blk.recentOffsets, "extra literals:", blk.extraLits)
 	}
-	// If we encoded more than 64K mark all dirty.
-	if len(src) > 64<<10 {
-		e.markAllShardsDirty()
-	}
 }
 
 // ResetDict will reset and set a dictionary if not nil
@@ -1055,18 +1015,41 @@ func (e *doubleFastEncoder) Reset(d *dict, singleBlock bool) {
 	}
 }
 
+func (e *doubleFastEncoder) ResetPrefix(prefix []byte) {
+	if e.fastEncoder.resetPrefix(prefix) {
+		e.longTable = [dFastLongTableSize]tableEntry{}
+	}
+	if len(prefix) < 8 {
+		return
+	}
+	end := e.cur + int32(len(prefix)) - 8
+	for i := e.cur + 1; i < end; i += 2 {
+		cv := load6432(prefix, i-e.cur)
+		e.longTable[hashLen(cv, dFastLongTableBits, dFastLongLen)] = tableEntry{val: uint32(cv), offset: i}
+	}
+}
+
 // ResetDict will reset and set a dictionary if not nil
 func (e *doubleFastEncoderDict) Reset(d *dict, singleBlock bool) {
-	allDirty := e.allDirty
-	e.fastEncoderDict.Reset(d, singleBlock)
+	e.resetBase(d, singleBlock)
 	if d == nil {
+		e.allDirty = true
+		e.dirtyEntryCount = 0
+		e.dirtyLongEntryCount = 0
 		return
+	}
+	dictChanged := d != e.lastDict
+	if len(e.dictTable) != len(e.table) || dictChanged {
+		e.dictTable = initFastDictTable(e.dictTable, e.maxMatchOff, d)
+		e.allDirty = true
 	}
 
 	// Init or copy dict table
-	if len(e.dictLongTable) != len(e.longTable) || d.id != e.lastDictID {
+	if len(e.dictLongTable) != len(e.longTable) || dictChanged {
 		if len(e.dictLongTable) != len(e.longTable) {
 			e.dictLongTable = make([]tableEntry, len(e.longTable))
+		} else {
+			clear(e.dictLongTable)
 		}
 		if len(d.content) >= 8 {
 			cv := load6432(d.content, 0)
@@ -1083,41 +1066,48 @@ func (e *doubleFastEncoderDict) Reset(d *dict, singleBlock bool) {
 				}
 			}
 		}
-		e.lastDictID = d.id
-		allDirty = true
+		e.allDirty = true
 	}
+	e.lastDict = d
 	// Reset table to initial state
 	e.cur = e.maxMatchOff
 
-	dirtyShardCnt := 0
-	if !allDirty {
-		for i := range e.longTableShardDirty {
-			if e.longTableShardDirty[i] {
-				dirtyShardCnt++
-			}
+	if e.allDirty || e.dirtyEntryCount == len(e.dirtyEntries) {
+		e.table = *(*[tableSize]tableEntry)(e.dictTable)
+	} else if e.dirtyEntryCount > 0 {
+		dictTable := (*[tableSize]tableEntry)(e.dictTable)
+		for _, idx := range e.dirtyEntries[:e.dirtyEntryCount] {
+			e.table[idx&tableMask] = dictTable[idx&tableMask]
 		}
 	}
+	e.dirtyEntryCount = 0
 
-	if allDirty || dirtyShardCnt > dLongTableShardCnt/2 {
-		//copy(e.longTable[:], e.dictLongTable)
-		e.longTable = *(*[dFastLongTableSize]tableEntry)(e.dictLongTable)
-		for i := range e.longTableShardDirty {
-			e.longTableShardDirty[i] = false
+	if e.allDirty || e.dirtyLongEntryCount == len(e.dirtyLongEntries) {
+		copyTableCached(e.longTable[:], e.dictLongTable)
+	} else if e.dirtyLongEntryCount > 0 {
+		dictLong := (*[dFastLongTableSize]tableEntry)(e.dictLongTable)
+		for _, idx := range e.dirtyLongEntries[:e.dirtyLongEntryCount] {
+			e.longTable[idx&dFastLongTableMask] = dictLong[idx&dFastLongTableMask]
 		}
-		return
 	}
-	for i := range e.longTableShardDirty {
-		if !e.longTableShardDirty[i] {
-			continue
-		}
+	e.dirtyLongEntryCount = 0
+	e.allDirty = false
+}
 
-		// copy(e.longTable[i*dLongTableShardSize:(i+1)*dLongTableShardSize], e.dictLongTable[i*dLongTableShardSize:(i+1)*dLongTableShardSize])
-		*(*[dLongTableShardSize]tableEntry)(e.longTable[i*dLongTableShardSize:]) = *(*[dLongTableShardSize]tableEntry)(e.dictLongTable[i*dLongTableShardSize:])
+func (e *doubleFastEncoderDict) ResetPrefix([]byte) {
+	panic("ResetPrefix not supported for dict encoders")
+}
 
-		e.longTableShardDirty[i] = false
+func (e *doubleFastEncoderDict) markEntryDirty(entryNum uint32) {
+	if e.dirtyEntryCount < len(e.dirtyEntries) {
+		e.dirtyEntries[e.dirtyEntryCount] = uint16(entryNum)
+		e.dirtyEntryCount++
 	}
 }
 
-func (e *doubleFastEncoderDict) markLongShardDirty(entryNum uint32) {
-	e.longTableShardDirty[entryNum/dLongTableShardSize] = true
+func (e *doubleFastEncoderDict) markLongEntryDirty(entryNum uint32) {
+	if e.dirtyLongEntryCount < len(e.dirtyLongEntries) {
+		e.dirtyLongEntries[e.dirtyLongEntryCount] = entryNum
+		e.dirtyLongEntryCount++
+	}
 }

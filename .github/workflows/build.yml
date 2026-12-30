@@ -47,10 +47,10 @@ jobs:
       contents: write
     container:
       # the FROM line of the Dockerfile (the toolchain step checks it)
-      image: docker.io/library/ubuntu@sha256:a61567bd31828687156d735ea8eb01ba4e37636e225dd6a48ba94136a70d9d61
+      image: docker.io/library/ubuntu@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
     env:
       # ARG APT_SNAPSHOT of the Dockerfile (the toolchain step checks it)
-      APT_SNAPSHOT: 20260914T000000Z
+      APT_SNAPSHOT: 20261230T000000Z
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Fetch the commit
