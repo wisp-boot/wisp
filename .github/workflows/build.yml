@@ -8,8 +8,8 @@
 # (tools/deb.sh). A commit's package has the same bytes here as on a
 # developer's machine; SHA256SUMS is at the end of the package step's log.
 #
-#   push to main, pull request,   gofmt, go vet, the package build with the unit
-#   manual run                    tests (debian/rules runs go test)
+#   push to main, pull request,   gofmt, go vet, govulncheck, the package build with
+#   manual run, every Monday      the unit tests (debian/rules runs go test)
 #   push of a tag vX.Y.Z          the same, after checking that debian/changelog
 #                                 says X.Y.Z, then a draft release of the tag with
 #                                 the package, SHA256SUMS and toolchain.txt
@@ -34,6 +34,9 @@ on:
     tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
+  schedule:
+    # weekly: govulncheck against that day's database, and the package built again with the same pins
+    - cron: '23 4 * * 1'
 
 defaults:
   run:
@@ -52,6 +55,8 @@ jobs:
       # ARG APT_SNAPSHOT of the Dockerfile (the toolchain step checks it)
       APT_SNAPSHOT: 20261230T000000Z
       DEBIAN_FRONTEND: noninteractive
+      # the release of golang.org/x/vuln the govulncheck step installs (tools/bump.sh moves it)
+      GOVULNCHECK: v1.11.0
     steps:
       - name: Fetch the commit
         env:
@@ -100,6 +105,16 @@ jobs:
           bad=$(gofmt -l cmd internal)
           [ -z "$bad" ] || { echo "not formatted with gofmt:" $bad >&2; exit 1; }
           CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOCACHE=/tmp/gocache go vet ./...
+
+      - name: govulncheck
+        run: |
+          set -euo pipefail
+          cd /src
+          # The Go vulnerability database as it is today (vuln.go.dev), against the
+          # modules and the standard library of this toolchain, along the calls the
+          # code makes: a vulnerability in reachable code fails the run, a tag too.
+          GOFLAGS= GOPATH=/tmp/gopath GOCACHE=/tmp/gocache go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK"
+          CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOCACHE=/tmp/gocache /tmp/gopath/bin/govulncheck ./...
 
       - name: The tag is the version
         if: startsWith(github.ref, 'refs/tags/v')
