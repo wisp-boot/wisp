@@ -1,3 +1,17 @@
+wisp (0.6.1) unstable; urgency=medium
+
+  * A module that only a dependency brings in from a subtree the selection
+    excludes is placed in modules.wisp without alias patterns: it loads with
+    the module that needs it, never for a device of its own. On Ubuntu's 7.0
+    kernel xe-vfio-pci brought in the xe GPU driver, and the coldplug loaded
+    xe before the passphrase prompt.
+  * Default selection: VFIO left out (kernel/drivers/vfio). On Ubuntu's 7.0
+    kernel the initrd loses xe, its DRM helpers and the GPU firmware.
+  * CI: the job runs on the runner label docker-amd64, from the amd64 image
+    of ubuntu:24.04 by digest.
+
+ -- Richard Robert Reitz <reitzrobert77@gmail.com>  Wed, 30 Dec 2026 18:21:07 +0100
+
 wisp (0.6.0) unstable; urgency=medium
 
   * Debian 12 and 13: the builder works on Debian's kernel trees (modules

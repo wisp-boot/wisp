@@ -60,7 +60,7 @@ On any failure the init says why and halts. There is no rescue shell.
 ## Install (Ubuntu 24.04, Debian 12 and 13)
 
 ```
-sudo apt install ./wisp_0.6.0_amd64.deb
+sudo apt install ./wisp_0.6.1_amd64.deb
 sudo reboot
 ```
 

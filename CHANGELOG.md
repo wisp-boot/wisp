@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-30)
 
 - The GPU driver no longer loads before the passphrase prompt on Ubuntu's 7.0 kernel. GPU drivers
   were meant to stay out of the archive (`-dir:kernel/drivers/gpu` in the default selection), but
@@ -29,8 +29,13 @@
   modaliases loads the same modules as before, and the system boots from the new image with swap
   active, no timeout and no failed unit; `wisp check` finds nothing. On the release laptop
   (Ubuntu 24.04, 7.0.0-44, Lunar Lake) a build into a scratch file: the offline coldplug no longer
-  loads xe, its nine DRM helpers, i2c-algo-bit, cec and rc-core, and nothing else changes. That
-  laptop has not booted such an image yet.
+  loads xe, its nine DRM helpers, i2c-algo-bit, cec and rc-core, and nothing else changes. With the
+  package installed it booted: the console stays on simpledrm until the root file system is
+  mounted, and xe loads in the system, a second after the mount.
+- CI: the job runs on the runner label `docker-amd64`, from the amd64 image of ubuntu:24.04 by
+  digest (`a61567bd…`), where it took the multi-architecture index until now: a runner on arm64
+  would have taken the arm64 image. The v0.6.0 package builds to the same bytes from it
+  (`75ee4f6c…`), here and in the runner's Docker on arm64.
 
 ## 0.6.0 (2026-12-28)
 
